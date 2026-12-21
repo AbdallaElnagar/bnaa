@@ -352,3 +352,173 @@ export async function savePriceDifference(fd: FormData) {
   revalidatePath('/contracts'); revalidatePath('/dashboard');
   return { ok: true };
 }
+
+// --- Procurement & Inventory (Phase 5) ---
+const signedQtyStr = z.string().trim().regex(/^-?\d+(\.\d{1,3})?$/, 'invalid quantity');
+export async function saveSupplier(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    id: z.string().uuid().optional(),
+    name: z.string().trim().min(2).max(200),
+    contact_name: opt(200), phone: opt(50),
+    email: z.string().trim().max(200).optional().transform(v => v || null)
+      .refine(v => v === null || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'invalid email'),
+    address: opt(500), notes: opt(2000),
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { id, ...data } = parsed.data;
+  const q = id
+    ? supabase.from('suppliers').update(data).eq('id', id).eq('organization_id', orgId)
+    : supabase.from('suppliers').insert({ ...data, organization_id: orgId, created_by: user.id });
+  const { error } = await q;
+  if (error) return { error: error.message };
+  revalidatePath('/procurement');
+  return { ok: true };
+}
+
+async function recomputePO(supabase: any, orgId: string, poId: string) {
+  const { data: items } = await supabase.from('purchase_order_items').select('amount')
+    .eq('purchase_order_id', poId).eq('organization_id', orgId).is('deleted_at', null);
+  const total = (items ?? []).reduce((a: bigint, r: any) => a + toCents(r.amount), BigInt(0));
+  await supabase.from('purchase_orders').update({ total_amount: centsToString(total) })
+    .eq('id', poId).eq('organization_id', orgId);
+  return total;
+}
+
+export async function savePurchaseOrder(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    id: z.string().uuid().optional(),
+    project_id: z.string().optional().transform(v => v || null),
+    supplier_id: z.string().uuid(),
+    po_number: opt(100),
+    status: z.enum(['draft','approved','received','cancelled']).default('draft'),
+    order_date: optDate, expected_date: optDate, notes: opt(2000),
+  }).refine(d => !d.order_date || !d.expected_date || d.expected_date >= d.order_date,
+    { message: 'expected before order date' });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { id, ...data } = parsed.data as any;
+  if (!data.order_date) data.order_date = new Date().toISOString().slice(0, 10);
+  const q = id
+    ? supabase.from('purchase_orders').update(data).eq('id', id).eq('organization_id', orgId)
+    : supabase.from('purchase_orders').insert({ ...data, organization_id: orgId, created_by: user.id });
+  const { error } = await q;
+  if (error) return { error: error.message };
+  revalidatePath('/procurement'); revalidatePath('/dashboard');
+  if (id) revalidatePath(`/procurement/${id}`);
+  return { ok: true };
+}
+export async function setPOStatus(id: string, status: string) {
+  const { supabase, orgId } = await orgContext();
+  const s = z.enum(['draft','approved','received','cancelled']).safeParse(status);
+  if (!s.success || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const { error } = await supabase.from('purchase_orders').update({ status: s.data })
+    .eq('id', id).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  revalidatePath('/procurement'); revalidatePath(`/procurement/${id}`); revalidatePath('/dashboard');
+  return { ok: true };
+}
+export async function savePOItem(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    id: z.string().uuid().optional(), purchase_order_id: z.string().uuid(),
+    item_name: z.string().trim().min(2).max(300),
+    unit: z.string().trim().min(1).max(30).default('عدد'),
+    quantity: qtyStr.refine(v => Number(v) > 0, 'quantity must be > 0'),
+    unit_price: moneyStr,
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { id, ...data } = parsed.data;
+  const q = id
+    ? supabase.from('purchase_order_items').update(data).eq('id', id).eq('organization_id', orgId)
+    : supabase.from('purchase_order_items').insert({ ...data, organization_id: orgId, created_by: user.id });
+  const { error } = await q;
+  if (error) return { error: error.message };
+  await recomputePO(supabase, orgId, data.purchase_order_id);
+  revalidatePath(`/procurement/${data.purchase_order_id}`); revalidatePath('/procurement');
+  return { ok: true };
+}
+export async function archiveProcurement(table: string, id: string, poId?: string) {
+  const { supabase, orgId } = await orgContext();
+  if (!['suppliers','purchase_orders','purchase_order_items','inventory_items'].includes(table)
+    || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const { error } = await supabase.from(table)
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('id', id).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  if (table === 'purchase_order_items' && poId) await recomputePO(supabase, orgId, poId);
+  revalidatePath('/procurement'); revalidatePath('/inventory'); revalidatePath('/dashboard');
+  if (poId) revalidatePath(`/procurement/${poId}`);
+  return { ok: true };
+}
+
+export async function saveInventoryItem(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    id: z.string().uuid().optional(),
+    name: z.string().trim().min(2).max(300),
+    sku: opt(100),
+    unit: z.string().trim().min(1).max(30).default('عدد'),
+    minimum_quantity: qtyStr,
+    warehouse: opt(200), unit_cost: moneyStr, notes: opt(2000),
+    opening_quantity: qtyStr.optional(),
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { id, opening_quantity, ...data } = parsed.data as any;
+  if (id) {
+    // quantity_on_hand is ledger-driven; never edited directly.
+    const { error } = await supabase.from('inventory_items').update(data)
+      .eq('id', id).eq('organization_id', orgId);
+    if (error) return { error: error.message };
+  } else {
+    const { data: item, error } = await supabase.from('inventory_items')
+      .insert({ ...data, organization_id: orgId, created_by: user.id })
+      .select('id').single();
+    if (error) return { error: error.message };
+    if (opening_quantity && qtyMilli(opening_quantity) > BigInt(0)) {
+      const { error: mErr } = await supabase.from('stock_movements').insert({
+        organization_id: orgId, inventory_item_id: item.id, movement_type: 'in',
+        quantity: opening_quantity, reason: 'opening balance', created_by: user.id,
+      });
+      if (mErr) return { error: mErr.message };
+    }
+  }
+  revalidatePath('/inventory'); revalidatePath('/dashboard');
+  return { ok: true };
+}
+
+export async function saveStockMovement(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    inventory_item_id: z.string().uuid(),
+    project_id: z.string().optional().transform(v => v || null),
+    movement_type: z.enum(['in','out','adjustment']),
+    quantity: signedQtyStr,
+    reason: opt(500), movement_date: optDate,
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const data = parsed.data as any;
+  const qty = qtyMilli(data.quantity);
+  if (data.movement_type !== 'adjustment' && qty <= BigInt(0))
+    return { error: 'quantity must be > 0' };
+  if (data.movement_type === 'adjustment' && qty === BigInt(0))
+    return { error: 'adjustment quantity must not be 0' };
+  const { data: item } = await supabase.from('inventory_items')
+    .select('id, quantity_on_hand').eq('id', data.inventory_item_id)
+    .eq('organization_id', orgId).is('deleted_at', null).single();
+  if (!item) return { error: 'item not found' };
+  const delta = data.movement_type === 'out' ? -qty : qty;
+  if (qtyMilli(item.quantity_on_hand) + delta < BigInt(0))
+    return { error: 'insufficient stock on hand' };
+  if (!data.movement_date) data.movement_date = new Date().toISOString().slice(0, 10);
+  const { error } = await supabase.from('stock_movements')
+    .insert({ ...data, organization_id: orgId, created_by: user.id });
+  if (error) return { error: error.message };
+  revalidatePath('/inventory'); revalidatePath('/dashboard');
+  return { ok: true };
+}

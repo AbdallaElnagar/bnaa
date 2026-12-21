@@ -50,3 +50,24 @@ export async function contractTotals(supabase: any, orgId: string) {
     priceDifferences: sum(diffs, 'amount'),
   };
 }
+import { qtyMilli, lineAmountCents } from '@/lib/decimal';
+export async function procurementTotals(supabase: any, orgId: string) {
+  const [{ data: pos }, { data: items }] = await Promise.all([
+    supabase.from('purchase_orders').select('status, total_amount')
+      .eq('organization_id', orgId).is('deleted_at', null),
+    supabase.from('inventory_items').select('quantity_on_hand, minimum_quantity, unit_cost')
+      .eq('organization_id', orgId).is('deleted_at', null),
+  ]);
+  const open = (pos ?? []).filter((p: any) => p.status === 'draft' || p.status === 'approved');
+  const low = (items ?? []).filter((i: any) =>
+    qtyMilli(i.quantity_on_hand) <= qtyMilli(i.minimum_quantity));
+  const stockValue = (items ?? []).reduce((a: bigint, i: any) =>
+    a + lineAmountCents(qtyMilli(i.quantity_on_hand), toCents(i.unit_cost)), BigInt(0));
+  return {
+    openPOCount: open.length,
+    openPOTotal: open.reduce((a: bigint, p: any) => a + toCents(p.total_amount), BigInt(0)),
+    lowStockCount: low.length,
+    itemCount: items?.length ?? 0,
+    stockValue,
+  };
+}

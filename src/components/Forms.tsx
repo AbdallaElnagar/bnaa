@@ -5,6 +5,8 @@ import { dict, type Locale } from '@/lib/i18n';
 import { saveProject, archiveProject, savePhase, saveTask, setTaskStatus, saveExpense, saveRevenue, saveCategory, archiveFinance } from '@/lib/actions';
 import { saveContract, saveContractItem, saveClaim, setClaimStatus,
   savePriceDifference, archiveContract } from '@/lib/actions';
+import { saveSupplier, savePurchaseOrder, setPOStatus, savePOItem,
+  archiveProcurement, saveInventoryItem, saveStockMovement } from '@/lib/actions';
 import { formatCents, toCents } from '@/lib/money';
 import { qtyMilli, percentBp, indexScaled, lineAmountCents, percentOfCents,
   priceDifferenceCents } from '@/lib/decimal';
@@ -372,4 +374,158 @@ export function ArchiveContractButton({ locale, table, id, contractId }:
   const t = dict[locale]; const router = useRouter();
   return <button className={btnGhost}
     onClick={async () => { await archiveContract(table, id, contractId); router.refresh(); }}>{t.archive}</button>;
+}
+
+// --- Procurement & Inventory (Phase 5) ---
+const errBox = (error: string) => error
+  ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p> : null;
+const formBtns = (t: any, busy: boolean, close: () => void) =>
+  <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
+    <button type="button" className={btnGhost} onClick={close}>{t.cancel}</button></div>;
+
+export function SupplierForm({ locale, supplier }: { locale: Locale; supplier?: any }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(saveSupplier, () => setOpen(false));
+  if (!open) return <button className={supplier ? btnGhost : btn} onClick={() => setOpen(true)}>{supplier ? t.edit : t.newSupplier}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    {supplier && <input type="hidden" name="id" value={supplier.id} />}
+    <div><label className={label}>{t.supplierName} *</label>
+      <input name="name" required minLength={2} defaultValue={supplier?.name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.contactName}</label>
+      <input name="contact_name" defaultValue={supplier?.contact_name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.phone}</label>
+      <input name="phone" defaultValue={supplier?.phone ?? ''} className={input} /></div>
+    <div><label className={label}>{t.email}</label>
+      <input name="email" type="email" defaultValue={supplier?.email ?? ''} className={input} /></div>
+    <div className="sm:col-span-2"><label className={label}>{t.address}</label>
+      <input name="address" defaultValue={supplier?.address ?? ''} className={input} /></div>
+    <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
+      <textarea name="notes" rows={2} defaultValue={supplier?.notes ?? ''} className={input} /></div>
+    {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
+  </form>;
+}
+
+export function PurchaseOrderForm({ locale, suppliers, projects, po }:
+  { locale: Locale; suppliers: Opt[]; projects: Opt[]; po?: any }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(savePurchaseOrder, () => setOpen(false));
+  if (!open) return <button className={po ? btnGhost : btn} onClick={() => setOpen(true)}>{po ? t.edit : t.newPO}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    {po && <input type="hidden" name="id" value={po.id} />}
+    <div><label className={label}>{t.supplier} *</label>
+      <select name="supplier_id" required defaultValue={po?.supplier_id ?? ''} className={input}>
+        <option value="" disabled>—</option>
+        {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+      </select></div>
+    <div><label className={label}>{t.poNumber}</label>
+      <input name="po_number" defaultValue={po?.po_number ?? ''} className={input} /></div>
+    <div><label className={label}>{t.project}</label>
+      <select name="project_id" defaultValue={po?.project_id ?? ''} className={input}>
+        <option value="">{t.general}</option>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></div>
+    <div><label className={label}>{t.status}</label>
+      <select name="status" defaultValue={po?.status ?? 'draft'} className={input}>
+        {(['draft','approved','received','cancelled'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
+      </select></div>
+    <div><label className={label}>{t.orderDate}</label>
+      <input name="order_date" type="date" defaultValue={po?.order_date ?? new Date().toISOString().slice(0,10)} className={input} /></div>
+    <div><label className={label}>{t.expectedDate}</label>
+      <input name="expected_date" type="date" defaultValue={po?.expected_date ?? ''} className={input} /></div>
+    <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
+      <textarea name="notes" rows={2} defaultValue={po?.notes ?? ''} className={input} /></div>
+    {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
+  </form>;
+}
+
+export function POStatusSelect({ locale, id, status }: { locale: Locale; id: string; status: string }) {
+  const t = dict[locale]; const router = useRouter();
+  return <select value={status} className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
+    onChange={async e => { await setPOStatus(id, e.target.value); router.refresh(); }}>
+    {(['draft','approved','received','cancelled'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
+  </select>;
+}
+
+export function POItemForm({ locale, poId, item }: { locale: Locale; poId: string; item?: any }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(savePOItem, () => setOpen(false));
+  if (!open) return <button className={item ? btnGhost : btn} onClick={() => setOpen(true)}>{item ? t.edit : t.newPOItem}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    <input type="hidden" name="purchase_order_id" value={poId} />
+    {item && <input type="hidden" name="id" value={item.id} />}
+    <div className="sm:col-span-2"><label className={label}>{t.itemName} *</label>
+      <input name="item_name" required minLength={2} defaultValue={item?.item_name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.unit}</label>
+      <input name="unit" required defaultValue={item?.unit ?? 'عدد'} className={input} /></div>
+    <div><label className={label}>{t.quantity} *</label>
+      <input name="quantity" type="number" min="0" step="0.001" required defaultValue={item?.quantity ?? ''} className={input} /></div>
+    <div><label className={label}>{t.unitPrice} ({t.egp})</label>
+      <input name="unit_price" type="number" min="0" step="0.01" defaultValue={item?.unit_price ?? ''} className={input} /></div>
+    {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
+  </form>;
+}
+
+export function InventoryItemForm({ locale, item }: { locale: Locale; item?: any }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(saveInventoryItem, () => setOpen(false));
+  if (!open) return <button className={item ? btnGhost : btn} onClick={() => setOpen(true)}>{item ? t.edit : t.newInventoryItem}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    {item && <input type="hidden" name="id" value={item.id} />}
+    <div><label className={label}>{t.itemName} *</label>
+      <input name="name" required minLength={2} defaultValue={item?.name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.sku}</label>
+      <input name="sku" defaultValue={item?.sku ?? ''} className={input} /></div>
+    <div><label className={label}>{t.unit}</label>
+      <input name="unit" required defaultValue={item?.unit ?? 'عدد'} className={input} /></div>
+    <div><label className={label}>{t.warehouse}</label>
+      <input name="warehouse" defaultValue={item?.warehouse ?? ''} className={input} /></div>
+    {!item && <div><label className={label}>{t.quantityOnHand}</label>
+      <input name="opening_quantity" type="number" min="0" step="0.001" defaultValue="0" className={input} /></div>}
+    <div><label className={label}>{t.minimumQuantity}</label>
+      <input name="minimum_quantity" type="number" min="0" step="0.001" defaultValue={item?.minimum_quantity ?? 0} className={input} /></div>
+    <div><label className={label}>{t.unitCost} ({t.egp})</label>
+      <input name="unit_cost" type="number" min="0" step="0.01" defaultValue={item?.unit_cost ?? ''} className={input} /></div>
+    <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
+      <textarea name="notes" rows={2} defaultValue={item?.notes ?? ''} className={input} /></div>
+    {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
+  </form>;
+}
+
+export function StockMovementForm({ locale, items, projects, fixedItemId }:
+  { locale: Locale; items: Opt[]; projects: Opt[]; fixedItemId?: string }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(saveStockMovement, () => setOpen(false));
+  if (!open) return <button className={btn} onClick={() => setOpen(true)}>{t.newMovement}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    <div><label className={label}>{t.itemName} *</label>
+      <select name="inventory_item_id" required defaultValue={fixedItemId ?? ''} className={input}>
+        <option value="" disabled>—</option>
+        {items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+      </select></div>
+    <div><label className={label}>{t.movementType}</label>
+      <select name="movement_type" className={input}>
+        <option value="in">{t.movementIn}</option>
+        <option value="out">{t.movementOut}</option>
+        <option value="adjustment">{t.adjustment}</option>
+      </select></div>
+    <div><label className={label}>{t.quantity} *</label>
+      <input name="quantity" type="number" step="0.001" required className={input} /></div>
+    <div><label className={label}>{t.date}</label>
+      <input name="movement_date" type="date" defaultValue={new Date().toISOString().slice(0,10)} className={input} /></div>
+    <div><label className={label}>{t.project}</label>
+      <select name="project_id" className={input}>
+        <option value="">{t.general}</option>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></div>
+    <div><label className={label}>{t.reason}</label>
+      <input name="reason" className={input} /></div>
+    {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
+  </form>;
+}
+
+export function ArchiveProcurementButton({ locale, table, id, poId }:
+  { locale: Locale; table: string; id: string; poId?: string }) {
+  const t = dict[locale]; const router = useRouter();
+  return <button className={btnGhost}
+    onClick={async () => { await archiveProcurement(table, id, poId); router.refresh(); }}>{t.archive}</button>;
 }

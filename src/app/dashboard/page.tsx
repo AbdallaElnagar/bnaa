@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import Shell from '@/components/Shell';
 import CreateOrg from '@/components/CreateOrg';
-import { orgData, financeTotals, contractTotals } from '@/lib/data';
+import { orgData, financeTotals, contractTotals, procurementTotals } from '@/lib/data';
 import { formatCents } from '@/lib/money';
 import { dict } from '@/lib/i18n';
 export default async function Dashboard() {
@@ -16,6 +16,7 @@ export default async function Dashboard() {
   ]);
   const fin = await financeTotals(supabase, orgId);
   const con = await contractTotals(supabase, orgId);
+  const proc = await procurementTotals(supabase, orgId);
   const conCards = [
     [t.totalContractValue, con.totalValue],
     [t.totalClaimsNet, con.claimsNet],
@@ -39,6 +40,27 @@ export default async function Dashboard() {
     <div className="grid gap-4 sm:grid-cols-3">{cards.map(([label, value, href]) => (
       <Link key={label} href={href} className="rounded-2xl bg-surface p-6 shadow-sm hover:shadow">
         <div className="text-3xl font-bold text-navy">{value}</div>
+        <div className="mt-1 text-sm text-muted">{label}</div>
+      </Link>))}</div>
+    <h2 className="mb-3 mt-8 text-lg font-bold text-navy">{t.procurementSummary}</h2>
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Link href="/procurement" className="rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
+        <div className="text-xl font-bold text-navy">{proc.openPOCount}</div>
+        <div className="mt-1 text-sm text-muted">{t.openPOs}</div></Link>
+      <Link href="/procurement" className="rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
+        <div className="text-xl font-bold text-navy">{formatCents(proc.openPOTotal, locale)} <span className="text-sm text-muted">{t.egp}</span></div>
+        <div className="mt-1 text-sm text-muted">{t.openPOs} · {t.poTotal}</div></Link>
+      <Link href="/inventory" className="rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
+        <div className="text-xl font-bold text-navy">{proc.lowStockCount}</div>
+        <div className="mt-1 text-sm text-muted">{t.lowStock}</div></Link>
+      <Link href="/inventory" className="rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
+        <div className="text-xl font-bold text-navy">{formatCents(proc.stockValue, locale)} <span className="text-sm text-muted">{t.egp}</span></div>
+        <div className="mt-1 text-sm text-muted">{t.stockValue}</div></Link>
+    </div>
+    <h2 className="mb-3 mt-8 text-lg font-bold text-navy">{t.contractsSummary}</h2>
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{conCards.map(([label, cents]) => (
+      <Link key={label} href="/contracts" className="rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
+        <div className="text-xl font-bold text-navy">{formatCents(cents, locale)} <span className="text-sm text-muted">{t.egp}</span></div>
         <div className="mt-1 text-sm text-muted">{label}</div>
       </Link>))}</div>
     <h2 className="mb-3 mt-8 text-lg font-bold text-navy">{t.financeSummary}</h2>
