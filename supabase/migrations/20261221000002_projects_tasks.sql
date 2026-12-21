@@ -97,37 +97,37 @@ alter table public.project_phases enable row level security;
 alter table public.tasks enable row level security;
 
 create policy projects_select on public.projects for select
-  using (public.is_org_member(organization_id));
+  using (public.is_org_member(projects.organization_id));
 create policy projects_insert on public.projects for insert
-  with check (public.has_permission(organization_id, 'projects.create'));
+  with check (public.has_permission(projects.organization_id, 'projects.create'));
 create policy projects_update on public.projects for update
-  using (public.has_permission(organization_id, 'projects.update'))
-  with check (public.has_permission(organization_id, 'projects.update'));
+  using (public.has_permission(projects.organization_id, 'projects.update'))
+  with check (public.has_permission(projects.organization_id, 'projects.update'));
 -- No delete policy: archive / soft-delete via update (deleted_at).
 
 create policy phases_select on public.project_phases for select
-  using (public.is_org_member(organization_id));
+  using (public.is_org_member(project_phases.organization_id));
 create policy phases_insert on public.project_phases for insert
-  with check (public.has_permission(organization_id, 'projects.update')
+  with check (public.has_permission(project_phases.organization_id, 'projects.update')
     and exists (select 1 from public.projects p
-      where p.id = project_id and p.organization_id = organization_id));
+      where p.id = project_phases.project_id and p.organization_id = project_phases.organization_id));
 create policy phases_update on public.project_phases for update
-  using (public.has_permission(organization_id, 'projects.update'))
-  with check (public.has_permission(organization_id, 'projects.update'));
+  using (public.has_permission(project_phases.organization_id, 'projects.update'))
+  with check (public.has_permission(project_phases.organization_id, 'projects.update'));
 
 create policy tasks_select on public.tasks for select
-  using (public.is_org_member(organization_id));
+  using (public.is_org_member(tasks.organization_id));
 create policy tasks_insert on public.tasks for insert
-  with check (public.has_permission(organization_id, 'tasks.create')
+  with check (public.has_permission(tasks.organization_id, 'tasks.create')
     and exists (select 1 from public.projects p
-      where p.id = project_id and p.organization_id = organization_id)
-    and (phase_id is null or exists (select 1 from public.project_phases ph
-      where ph.id = phase_id and ph.project_id = project_id
-        and ph.organization_id = organization_id))
-    and (assignee_member_id is null or exists (select 1 from public.organization_members m
-      where m.id = assignee_member_id and m.organization_id = organization_id)));
+      where p.id = tasks.project_id and p.organization_id = tasks.organization_id)
+    and (tasks.phase_id is null or exists (select 1 from public.project_phases ph
+      where ph.id = tasks.phase_id and ph.project_id = tasks.project_id
+        and ph.organization_id = tasks.organization_id))
+    and (tasks.assignee_member_id is null or exists (select 1 from public.organization_members m
+      where m.id = tasks.assignee_member_id and m.organization_id = tasks.organization_id)));
 create policy tasks_update on public.tasks for update
-  using (public.has_permission(organization_id, 'tasks.update'))
-  with check (public.has_permission(organization_id, 'tasks.update')
+  using (public.has_permission(tasks.organization_id, 'tasks.update'))
+  with check (public.has_permission(tasks.organization_id, 'tasks.update')
     and exists (select 1 from public.projects p
-      where p.id = project_id and p.organization_id = organization_id));
+      where p.id = tasks.project_id and p.organization_id = tasks.organization_id));

@@ -88,42 +88,42 @@ alter table public.expenses enable row level security;
 alter table public.revenues enable row level security;
 
 create policy fincat_select on public.financial_categories for select
-  using (public.has_permission(organization_id, 'finance.view'));
+  using (public.has_permission(financial_categories.organization_id, 'finance.view'));
 create policy fincat_insert on public.financial_categories for insert
-  with check (public.has_permission(organization_id, 'finance.create'));
+  with check (public.has_permission(financial_categories.organization_id, 'finance.create'));
 create policy fincat_update on public.financial_categories for update
-  using (public.has_permission(organization_id, 'finance.update'))
-  with check (public.has_permission(organization_id, 'finance.update'));
+  using (public.has_permission(financial_categories.organization_id, 'finance.update'))
+  with check (public.has_permission(financial_categories.organization_id, 'finance.update'));
 
 create policy expenses_select on public.expenses for select
-  using (public.has_permission(organization_id, 'finance.view'));
+  using (public.has_permission(expenses.organization_id, 'finance.view'));
 create policy expenses_insert on public.expenses for insert
-  with check (public.has_permission(organization_id, 'finance.create')
-    and (project_id is null or exists (select 1 from public.projects p
-      where p.id = project_id and p.organization_id = organization_id))
-    and (category_id is null or exists (select 1 from public.financial_categories c
-      where c.id = category_id and c.organization_id = organization_id and c.type = 'expense')));
+  with check (public.has_permission(expenses.organization_id, 'finance.create')
+    and (expenses.project_id is null or exists (select 1 from public.projects p
+      where p.id = expenses.project_id and p.organization_id = expenses.organization_id))
+    and (expenses.category_id is null or exists (select 1 from public.financial_categories c
+      where c.id = expenses.category_id and c.organization_id = expenses.organization_id and c.type = 'expense')));
 create policy expenses_update on public.expenses for update
-  using (public.has_permission(organization_id, 'finance.update'))
-  with check (public.has_permission(organization_id, 'finance.update')
-    and (project_id is null or exists (select 1 from public.projects p
-      where p.id = project_id and p.organization_id = organization_id))
-    and (category_id is null or exists (select 1 from public.financial_categories c
-      where c.id = category_id and c.organization_id = organization_id and c.type = 'expense')));
+  using (public.has_permission(expenses.organization_id, 'finance.update'))
+  with check (public.has_permission(expenses.organization_id, 'finance.update')
+    and (expenses.project_id is null or exists (select 1 from public.projects p
+      where p.id = expenses.project_id and p.organization_id = expenses.organization_id))
+    and (expenses.category_id is null or exists (select 1 from public.financial_categories c
+      where c.id = expenses.category_id and c.organization_id = expenses.organization_id and c.type = 'expense')));
 
 create policy revenues_select on public.revenues for select
-  using (public.has_permission(organization_id, 'finance.view'));
+  using (public.has_permission(revenues.organization_id, 'finance.view'));
 create policy revenues_insert on public.revenues for insert
-  with check (public.has_permission(organization_id, 'finance.create')
-    and (project_id is null or exists (select 1 from public.projects p
-      where p.id = project_id and p.organization_id = organization_id))
-    and (category_id is null or exists (select 1 from public.financial_categories c
-      where c.id = category_id and c.organization_id = organization_id and c.type = 'revenue')));
+  with check (public.has_permission(revenues.organization_id, 'finance.create')
+    and (revenues.project_id is null or exists (select 1 from public.projects p
+      where p.id = revenues.project_id and p.organization_id = revenues.organization_id))
+    and (revenues.category_id is null or exists (select 1 from public.financial_categories c
+      where c.id = revenues.category_id and c.organization_id = revenues.organization_id and c.type = 'revenue')));
 create policy revenues_update on public.revenues for update
-  using (public.has_permission(organization_id, 'finance.update'))
-  with check (public.has_permission(organization_id, 'finance.update')
-    and (project_id is null or exists (select 1 from public.projects p
-      where p.id = project_id and p.organization_id = organization_id))
-    and (category_id is null or exists (select 1 from public.financial_categories c
-      where c.id = category_id and c.organization_id = organization_id and c.type = 'revenue')));
+  using (public.has_permission(revenues.organization_id, 'finance.update'))
+  with check (public.has_permission(revenues.organization_id, 'finance.update')
+    and (revenues.project_id is null or exists (select 1 from public.projects p
+      where p.id = revenues.project_id and p.organization_id = revenues.organization_id))
+    and (revenues.category_id is null or exists (select 1 from public.financial_categories c
+      where c.id = revenues.category_id and c.organization_id = revenues.organization_id and c.type = 'revenue')));
 -- No delete policies: archive via update (deleted_at).

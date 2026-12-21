@@ -17,7 +17,7 @@ insert into public.role_permissions
   cross join public.permissions where key like 'contracts.%'
 on conflict do nothing;
 
-create table public.contracts (
+create table if not exists public.contracts (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
   project_id uuid references public.projects(id) on delete set null,
@@ -38,13 +38,13 @@ create table public.contracts (
   deleted_at timestamptz,
   check (end_date is null or start_date is null or end_date >= start_date)
 );
-create index idx_contracts_org on public.contracts(organization_id, status) where deleted_at is null;
-create index idx_contracts_project on public.contracts(project_id) where deleted_at is null;
-create unique index idx_contracts_org_number
+create index if not exists idx_contracts_org on public.contracts(organization_id, status) where deleted_at is null;
+create index if not exists idx_contracts_project on public.contracts(project_id) where deleted_at is null;
+create unique index if not exists idx_contracts_org_number
   on public.contracts(organization_id, lower(trim(contract_number)))
   where deleted_at is null and contract_number is not null and trim(contract_number) <> '';
 
-create table public.contract_items (
+create table if not exists public.contract_items (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
   contract_id uuid not null references public.contracts(id) on delete cascade,
@@ -60,9 +60,9 @@ create table public.contract_items (
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
 );
-create index idx_contract_items_contract on public.contract_items(contract_id, sort_order) where deleted_at is null;
+create index if not exists idx_contract_items_contract on public.contract_items(contract_id, sort_order) where deleted_at is null;
 
-create table public.claims (
+create table if not exists public.claims (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
   contract_id uuid not null references public.contracts(id) on delete cascade,
@@ -84,12 +84,12 @@ create table public.claims (
   deleted_at timestamptz,
   check (period_end is null or period_start is null or period_end >= period_start)
 );
-create index idx_claims_contract on public.claims(contract_id, claim_number) where deleted_at is null;
-create index idx_claims_org_status on public.claims(organization_id, status) where deleted_at is null;
-create unique index idx_claims_contract_number
+create index if not exists idx_claims_contract on public.claims(contract_id, claim_number) where deleted_at is null;
+create index if not exists idx_claims_org_status on public.claims(organization_id, status) where deleted_at is null;
+create unique index if not exists idx_claims_contract_number
   on public.claims(contract_id, claim_number) where deleted_at is null;
 
-create table public.claim_items (
+create table if not exists public.claim_items (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
   claim_id uuid not null references public.claims(id) on delete cascade,
@@ -103,13 +103,13 @@ create table public.claim_items (
   deleted_at timestamptz,
   unique (claim_id, contract_item_id)
 );
-create index idx_claim_items_claim on public.claim_items(claim_id) where deleted_at is null;
-create index idx_claim_items_item on public.claim_items(contract_item_id) where deleted_at is null;
+create index if not exists idx_claim_items_claim on public.claim_items(claim_id) where deleted_at is null;
+create index if not exists idx_claim_items_item on public.claim_items(contract_item_id) where deleted_at is null;
 
 -- Price differences, Egyptian method (Abdalla):
 -- amount = quantity × unit_price × weight% × (current_index / base_index − 1)
 -- e.g. liquid fuel 97%, base Nov 2023 index 417.0, accounting Sep 2024 541.5.
-create table public.price_differences (
+create table if not exists public.price_differences (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
   contract_id uuid references public.contracts(id) on delete set null,
@@ -131,18 +131,23 @@ create table public.price_differences (
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
 );
-create index idx_price_diff_contract on public.price_differences(contract_id) where deleted_at is null;
-create index idx_price_diff_claim on public.price_differences(claim_id) where deleted_at is null;
-create index idx_price_diff_org on public.price_differences(organization_id) where deleted_at is null;
+create index if not exists idx_price_diff_contract on public.price_differences(contract_id) where deleted_at is null;
+create index if not exists idx_price_diff_claim on public.price_differences(claim_id) where deleted_at is null;
+create index if not exists idx_price_diff_org on public.price_differences(organization_id) where deleted_at is null;
 
+drop trigger if exists trg_contracts_touch on public.contracts;
 create trigger trg_contracts_touch before update on public.contracts
   for each row execute function public.touch_updated_at();
+drop trigger if exists trg_contract_items_touch on public.contract_items;
 create trigger trg_contract_items_touch before update on public.contract_items
   for each row execute function public.touch_updated_at();
+drop trigger if exists trg_claims_touch on public.claims;
 create trigger trg_claims_touch before update on public.claims
   for each row execute function public.touch_updated_at();
+drop trigger if exists trg_claim_items_touch on public.claim_items;
 create trigger trg_claim_items_touch before update on public.claim_items
   for each row execute function public.touch_updated_at();
+drop trigger if exists trg_price_diff_touch on public.price_differences;
 create trigger trg_price_diff_touch before update on public.price_differences
   for each row execute function public.touch_updated_at();
 
@@ -154,66 +159,81 @@ alter table public.claims enable row level security;
 alter table public.claim_items enable row level security;
 alter table public.price_differences enable row level security;
 
+drop policy if exists contracts_select on public.contracts;
 create policy contracts_select on public.contracts for select
-  using (public.has_permission(organization_id, 'contracts.view'));
+  using (public.has_permission(contracts.organization_id, 'contracts.view'));
+drop policy if exists contracts_insert on public.contracts;
 create policy contracts_insert on public.contracts for insert
-  with check (public.has_permission(organization_id, 'contracts.create')
-    and (project_id is null or exists (select 1 from public.projects p
-      where p.id = project_id and p.organization_id = organization_id)));
+  with check (public.has_permission(contracts.organization_id, 'contracts.create')
+    and (contracts.project_id is null or exists (select 1 from public.projects p
+      where p.id = contracts.project_id and p.organization_id = contracts.organization_id)));
+drop policy if exists contracts_update on public.contracts;
 create policy contracts_update on public.contracts for update
-  using (public.has_permission(organization_id, 'contracts.update'))
-  with check (public.has_permission(organization_id, 'contracts.update')
-    and (project_id is null or exists (select 1 from public.projects p
-      where p.id = project_id and p.organization_id = organization_id)));
+  using (public.has_permission(contracts.organization_id, 'contracts.update'))
+  with check (public.has_permission(contracts.organization_id, 'contracts.update')
+    and (contracts.project_id is null or exists (select 1 from public.projects p
+      where p.id = contracts.project_id and p.organization_id = contracts.organization_id)));
 
+drop policy if exists contract_items_select on public.contract_items;
 create policy contract_items_select on public.contract_items for select
-  using (public.has_permission(organization_id, 'contracts.view'));
+  using (public.has_permission(contract_items.organization_id, 'contracts.view'));
+drop policy if exists contract_items_insert on public.contract_items;
 create policy contract_items_insert on public.contract_items for insert
-  with check (public.has_permission(organization_id, 'contracts.create')
+  with check (public.has_permission(contract_items.organization_id, 'contracts.create')
     and exists (select 1 from public.contracts c
-      where c.id = contract_id and c.organization_id = organization_id));
+      where c.id = contract_items.contract_id and c.organization_id = contract_items.organization_id));
+drop policy if exists contract_items_update on public.contract_items;
 create policy contract_items_update on public.contract_items for update
-  using (public.has_permission(organization_id, 'contracts.update'))
-  with check (public.has_permission(organization_id, 'contracts.update')
+  using (public.has_permission(contract_items.organization_id, 'contracts.update'))
+  with check (public.has_permission(contract_items.organization_id, 'contracts.update')
     and exists (select 1 from public.contracts c
-      where c.id = contract_id and c.organization_id = organization_id));
+      where c.id = contract_items.contract_id and c.organization_id = contract_items.organization_id));
 
+drop policy if exists claims_select on public.claims;
 create policy claims_select on public.claims for select
-  using (public.has_permission(organization_id, 'contracts.view'));
+  using (public.has_permission(claims.organization_id, 'contracts.view'));
+drop policy if exists claims_insert on public.claims;
 create policy claims_insert on public.claims for insert
-  with check (public.has_permission(organization_id, 'contracts.create')
+  with check (public.has_permission(claims.organization_id, 'contracts.create')
     and exists (select 1 from public.contracts c
-      where c.id = contract_id and c.organization_id = organization_id));
+      where c.id = claims.contract_id and c.organization_id = claims.organization_id));
+drop policy if exists claims_update on public.claims;
 create policy claims_update on public.claims for update
-  using (public.has_permission(organization_id, 'contracts.update'))
-  with check (public.has_permission(organization_id, 'contracts.update')
+  using (public.has_permission(claims.organization_id, 'contracts.update'))
+  with check (public.has_permission(claims.organization_id, 'contracts.update')
     and exists (select 1 from public.contracts c
-      where c.id = contract_id and c.organization_id = organization_id));
+      where c.id = claims.contract_id and c.organization_id = claims.organization_id));
 
+drop policy if exists claim_items_select on public.claim_items;
 create policy claim_items_select on public.claim_items for select
-  using (public.has_permission(organization_id, 'contracts.view'));
+  using (public.has_permission(claim_items.organization_id, 'contracts.view'));
+drop policy if exists claim_items_insert on public.claim_items;
 create policy claim_items_insert on public.claim_items for insert
-  with check (public.has_permission(organization_id, 'contracts.create')
+  with check (public.has_permission(claim_items.organization_id, 'contracts.create')
     and exists (select 1 from public.claims cl
-      where cl.id = claim_id and cl.organization_id = organization_id)
+      where cl.id = claim_items.claim_id and cl.organization_id = claim_items.organization_id)
     and exists (select 1 from public.contract_items ci
-      join public.claims cl2 on cl2.id = claim_id
-      where ci.id = contract_item_id and ci.organization_id = organization_id
+      join public.claims cl2 on cl2.id = claim_items.claim_id
+      where ci.id = claim_items.contract_item_id and ci.organization_id = claim_items.organization_id
         and ci.contract_id = cl2.contract_id));
+drop policy if exists claim_items_update on public.claim_items;
 create policy claim_items_update on public.claim_items for update
-  using (public.has_permission(organization_id, 'contracts.update'))
-  with check (public.has_permission(organization_id, 'contracts.update'));
+  using (public.has_permission(claim_items.organization_id, 'contracts.update'))
+  with check (public.has_permission(claim_items.organization_id, 'contracts.update'));
 
+drop policy if exists price_diff_select on public.price_differences;
 create policy price_diff_select on public.price_differences for select
-  using (public.has_permission(organization_id, 'contracts.view'));
+  using (public.has_permission(price_differences.organization_id, 'contracts.view'));
+drop policy if exists price_diff_insert on public.price_differences;
 create policy price_diff_insert on public.price_differences for insert
-  with check (public.has_permission(organization_id, 'contracts.create')
-    and (contract_id is null or exists (select 1 from public.contracts c
-      where c.id = contract_id and c.organization_id = organization_id))
-    and (claim_id is null or exists (select 1 from public.claims cl
-      where cl.id = claim_id and cl.organization_id = organization_id
-        and (contract_id is null or cl.contract_id = contract_id))));
+  with check (public.has_permission(price_differences.organization_id, 'contracts.create')
+    and (price_differences.contract_id is null or exists (select 1 from public.contracts c
+      where c.id = price_differences.contract_id and c.organization_id = price_differences.organization_id))
+    and (price_differences.claim_id is null or exists (select 1 from public.claims cl
+      where cl.id = price_differences.claim_id and cl.organization_id = price_differences.organization_id
+        and (price_differences.contract_id is null or cl.contract_id = price_differences.contract_id))));
+drop policy if exists price_diff_update on public.price_differences;
 create policy price_diff_update on public.price_differences for update
-  using (public.has_permission(organization_id, 'contracts.update'))
-  with check (public.has_permission(organization_id, 'contracts.update'));
+  using (public.has_permission(price_differences.organization_id, 'contracts.update'))
+  with check (public.has_permission(price_differences.organization_id, 'contracts.update'));
 -- No delete policies: archive via update (deleted_at).
