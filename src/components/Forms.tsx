@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { dict, type Locale } from '@/lib/i18n';
-import { saveProject, archiveProject, savePhase, saveTask, setTaskStatus } from '@/lib/actions';
+import { saveProject, archiveProject, savePhase, saveTask, setTaskStatus, saveExpense, saveRevenue, saveCategory, archiveFinance } from '@/lib/actions';
 
 const input = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand bg-white';
 const label = 'mb-1 block text-xs font-semibold text-muted';
@@ -117,4 +117,73 @@ export function TaskStatusSelect({ locale, id, status }: { locale: Locale; id: s
     onChange={async e => { await setTaskStatus(id, e.target.value); router.refresh(); }}>
     {(['todo','in_progress','done','blocked'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
   </select>;
+}
+
+// --- Finance (Phase 3) ---
+export function CategoryForm({ locale }: { locale: Locale }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(saveCategory, () => setOpen(false));
+  if (!open) return <button className={btnGhost} onClick={() => setOpen(true)}>{t.newCategory}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    <div><label className={label}>{t.categoryName} *</label><input name="name" required minLength={2} className={input} /></div>
+    <div><label className={label}>{t.categoryType}</label>
+      <select name="type" className={input}>
+        <option value="expense">{t.expense}</option><option value="revenue">{t.revenue}</option>
+      </select></div>
+    {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
+    <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
+      <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
+  </form>;
+}
+
+export function FinanceForm({ locale, kind, projects, categories, record, fixedProjectId }:
+  { locale: Locale; kind: 'expense' | 'revenue'; projects: Opt[];
+    categories: (Opt & { type: string })[]; record?: any; fixedProjectId?: string }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const action = kind === 'expense' ? saveExpense : saveRevenue;
+  const { submit, error, busy } = useSubmit(action, () => setOpen(false));
+  const dateKey = kind === 'expense' ? 'expense_date' : 'revenue_date';
+  if (!open) return <button className={record ? btnGhost : btn} onClick={() => setOpen(true)}>
+    {record ? t.edit : kind === 'expense' ? t.newExpense : t.newRevenue}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    {record && <input type="hidden" name="id" value={record.id} />}
+    <div><label className={label}>{t.amount} *</label>
+      <input name="amount" type="number" min="0.01" step="0.01" required defaultValue={record?.amount ?? ''} className={input} /></div>
+    <div><label className={label}>{t.currency}</label>
+      <select name="currency" defaultValue={record?.currency ?? 'EGP'} className={input}>
+        {['EGP','USD','SAR','EUR'].map(c => <option key={c} value={c}>{c}</option>)}
+      </select></div>
+    <div><label className={label}>{t.date}</label>
+      <input name={dateKey} type="date" defaultValue={record?.[dateKey] ?? new Date().toISOString().slice(0,10)} className={input} /></div>
+    <div><label className={label}>{t.project}</label>
+      <select name="project_id" defaultValue={record?.project_id ?? fixedProjectId ?? ''} className={input}>
+        <option value="">{t.general}</option>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></div>
+    <div><label className={label}>{t.category}</label>
+      <select name="category_id" defaultValue={record?.category_id ?? ''} className={input}>
+        <option value="">—</option>
+        {categories.filter(c => c.type === kind).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select></div>
+    <div><label className={label}>{t.paymentMethod}</label>
+      <select name="payment_method" defaultValue={record?.payment_method ?? (kind === 'expense' ? 'cash' : 'bank_transfer')} className={input}>
+        {(['cash','bank_transfer','cheque','card','other'] as const).map(m => <option key={m} value={m}>{t[m]}</option>)}
+      </select></div>
+    {kind === 'expense'
+      ? <div><label className={label}>{t.vendor}</label><input name="vendor" defaultValue={record?.vendor ?? ''} className={input} /></div>
+      : <>
+          <div><label className={label}>{t.client}</label><input name="client_name" defaultValue={record?.client_name ?? ''} className={input} /></div>
+          <div><label className={label}>{t.source}</label><input name="source" defaultValue={record?.source ?? ''} className={input} /></div>
+        </>}
+    <div className="sm:col-span-2"><label className={label}>{t.description}</label>
+      <textarea name="description" rows={2} defaultValue={record?.description ?? ''} className={input} /></div>
+    {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
+    <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
+      <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
+  </form>;
+}
+
+export function ArchiveFinanceButton({ locale, table, id }: { locale: Locale; table: string; id: string }) {
+  const t = dict[locale]; const router = useRouter();
+  return <button className={btnGhost} onClick={async () => { await archiveFinance(table, id); router.refresh(); }}>{t.archive}</button>;
 }

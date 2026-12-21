@@ -14,3 +14,21 @@ export async function memberOptions(supabase: any, orgId: string): Promise<{id:s
   const nameById = new Map((profiles ?? []).map((p: any) => [p.id, p.full_name]));
   return (data ?? []).map((m: any) => ({ id: m.id, name: nameById.get(m.user_id) || m.user_id.slice(0, 8) }));
 }
+import { sumCents } from '@/lib/money';
+// EGP totals (summary currency); other currencies shown per-record in lists.
+export async function financeTotals(supabase: any, orgId: string, projectId?: string) {
+  const monthStart = new Date(); monthStart.setDate(1);
+  const ms = monthStart.toISOString().slice(0, 10);
+  let eq = supabase.from('expenses').select('amount, expense_date')
+    .eq('organization_id', orgId).eq('currency', 'EGP').is('deleted_at', null);
+  let rq = supabase.from('revenues').select('amount, revenue_date')
+    .eq('organization_id', orgId).eq('currency', 'EGP').is('deleted_at', null);
+  if (projectId) { eq = eq.eq('project_id', projectId); rq = rq.eq('project_id', projectId); }
+  const [{ data: exps }, { data: revs }] = await Promise.all([eq, rq]);
+  const e = exps ?? [], r = revs ?? [];
+  const totalExpenses = sumCents(e), totalRevenues = sumCents(r);
+  const monthExpenses = sumCents(e.filter((x: any) => x.expense_date >= ms));
+  const monthRevenues = sumCents(r.filter((x: any) => x.revenue_date >= ms));
+  return { totalExpenses, totalRevenues, net: totalRevenues - totalExpenses,
+    monthExpenses, monthRevenues, monthNet: monthRevenues - monthExpenses };
+}

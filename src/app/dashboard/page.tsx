@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import Shell from '@/components/Shell';
 import CreateOrg from '@/components/CreateOrg';
-import { orgData } from '@/lib/data';
+import { orgData, financeTotals } from '@/lib/data';
+import { formatCents } from '@/lib/money';
 import { dict } from '@/lib/i18n';
 export default async function Dashboard() {
   const { locale, supabase, org, orgId } = await orgData();
@@ -13,6 +14,13 @@ export default async function Dashboard() {
     supabase.from('tasks').select('id', { count: 'exact', head: true }).eq('organization_id', orgId).is('deleted_at', null).neq('status', 'done'),
     supabase.from('tasks').select('id', { count: 'exact', head: true }).eq('organization_id', orgId).is('deleted_at', null).neq('status', 'done').lt('due_date', today),
   ]);
+  const fin = await financeTotals(supabase, orgId);
+  const finCards = [
+    [t.totalExpenses, fin.totalExpenses],
+    [t.totalRevenues, fin.totalRevenues],
+    [t.net, fin.net],
+    [`${t.thisMonth} · ${t.net}`, fin.monthNet],
+  ] as const;
   const cards = [
     [t.totalProjects, projects.count ?? 0, '/projects'],
     [t.openTasks, open.count ?? 0, '/tasks'],
@@ -24,6 +32,12 @@ export default async function Dashboard() {
     <div className="grid gap-4 sm:grid-cols-3">{cards.map(([label, value, href]) => (
       <Link key={label} href={href} className="rounded-2xl bg-surface p-6 shadow-sm hover:shadow">
         <div className="text-3xl font-bold text-navy">{value}</div>
+        <div className="mt-1 text-sm text-muted">{label}</div>
+      </Link>))}</div>
+    <h2 className="mb-3 mt-8 text-lg font-bold text-navy">{t.financeSummary}</h2>
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{finCards.map(([label, cents]) => (
+      <Link key={label} href="/finance" className="rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
+        <div className="text-xl font-bold text-navy">{formatCents(cents, locale)} <span className="text-sm text-muted">{t.egp}</span></div>
         <div className="mt-1 text-sm text-muted">{label}</div>
       </Link>))}</div>
   </Shell>;

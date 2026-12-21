@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import Shell from '@/components/Shell';
-import { PhaseForm, TaskForm, TaskStatusSelect } from '@/components/Forms';
-import { orgData, memberOptions } from '@/lib/data';
+import { PhaseForm, TaskForm, TaskStatusSelect, FinanceForm } from '@/components/Forms';
+import { orgData, memberOptions, financeTotals } from '@/lib/data';
+import { formatCents, toCents } from '@/lib/money';
 import { dict } from '@/lib/i18n';
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -18,6 +19,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     memberOptions(supabase, orgId),
   ]);
   const memberName = new Map(members.map(m => [m.id, m.name]));
+  const [fin, { data: categories }] = await Promise.all([
+    financeTotals(supabase, orgId, id),
+    supabase.from('financial_categories').select('id,name,type').eq('organization_id', orgId).is('deleted_at', null),
+  ]);
   const phaseName = new Map((phases ?? []).map((p: any) => [p.id, p.name]));
   return <Shell locale={locale} orgName={org?.organizations?.name}>
     <Link href="/projects" className="text-sm text-brand">← {t.backToProjects}</Link>
@@ -31,6 +36,22 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       {project.budget != null && <span>{t.budget}: {Number(project.budget).toLocaleString(locale === 'ar' ? 'ar-EG' : 'en-US')}</span>}
     </div>
     {project.description && <p className="mb-6 text-sm text-ink">{project.description}</p>}
+    <h2 className="mb-3 text-lg font-bold text-navy">{t.projectFinance}</h2>
+    <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {([[t.totalExpenses, fin.totalExpenses],[t.totalRevenues, fin.totalRevenues],[t.net, fin.net]] as const).map(([label, cents]) => (
+        <div key={label} className="rounded-2xl bg-surface p-5 shadow-sm">
+          <div className="text-xl font-bold text-navy">{formatCents(cents, locale)} <span className="text-sm text-muted">{t.egp}</span></div>
+          <div className="mt-1 text-sm text-muted">{label}</div>
+        </div>))}
+      {project.budget != null && <div className="rounded-2xl bg-surface p-5 shadow-sm">
+        <div className="text-xl font-bold text-navy">{formatCents(toCents(project.budget) - fin.totalExpenses, locale)} <span className="text-sm text-muted">{t.egp}</span></div>
+        <div className="mt-1 text-sm text-muted">{t.budgetRemaining}</div>
+      </div>}
+    </div>
+    <div className="mb-8 flex flex-wrap gap-2">
+      <FinanceForm locale={locale} kind="expense" projects={[{ id, name: project.name }]} categories={categories ?? []} fixedProjectId={id} />
+      <FinanceForm locale={locale} kind="revenue" projects={[{ id, name: project.name }]} categories={categories ?? []} fixedProjectId={id} />
+    </div>
     <div className="mb-4 flex items-center justify-between"><h2 className="text-lg font-bold text-navy">{t.phases}</h2><PhaseForm locale={locale} projectId={id} /></div>
     {!phases?.length ? <p className="mb-8 text-sm text-muted">{t.noPhases}</p>
     : <div className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{phases.map((ph: any) => (

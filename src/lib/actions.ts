@@ -107,3 +107,66 @@ export async function setTaskStatus(id: string, status: string) {
   revalidatePath('/tasks'); revalidatePath('/dashboard');
   return { ok: true };
 }
+
+// --- Finance (Phase 3) ---
+const amountSchema = z.string().trim()
+  .regex(/^\d+(\.\d{1,2})?$/, 'invalid amount')
+  .refine(v => Number(v) > 0, 'amount must be > 0');
+const financeBase = {
+  id: z.string().uuid().optional(),
+  project_id: z.string().optional().transform(v => v || null),
+  category_id: z.string().optional().transform(v => v || null),
+  amount: amountSchema,
+  currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/).default('EGP'),
+  description: opt(2000),
+  payment_method: z.enum(['cash','bank_transfer','cheque','card','other']),
+};
+const expenseSchema = z.object({ ...financeBase, expense_date: optDate, vendor: opt(200) });
+const revenueSchema = z.object({ ...financeBase, revenue_date: optDate, client_name: opt(200), source: opt(200) });
+
+async function saveFinance(table: 'expenses' | 'revenues', fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = table === 'expenses' ? expenseSchema : revenueSchema;
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { id, ...data } = parsed.data as any;
+  const dateKey = table === 'expenses' ? 'expense_date' : 'revenue_date';
+  if (!data[dateKey]) data[dateKey] = new Date().toISOString().slice(0, 10);
+  const q = id
+    ? supabase.from(table).update(data).eq('id', id).eq('organization_id', orgId)
+    : supabase.from(table).insert({ ...data, organization_id: orgId, created_by: user.id });
+  const { error } = await q;
+  if (error) return { error: error.message };
+  revalidatePath('/finance'); revalidatePath('/dashboard');
+  if (data.project_id) revalidatePath(`/projects/${data.project_id}`);
+  return { ok: true };
+}
+export async function saveExpense(fd: FormData) { return saveFinance('expenses', fd); }
+export async function saveRevenue(fd: FormData) { return saveFinance('revenues', fd); }
+
+export async function archiveFinance(table: string, id: string) {
+  const { supabase, orgId } = await orgContext();
+  if (!['expenses','revenues','financial_categories'].includes(table)
+    || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const { error } = await supabase.from(table)
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('id', id).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  revalidatePath('/finance'); revalidatePath('/dashboard');
+  return { ok: true };
+}
+
+export async function saveCategory(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    name: z.string().trim().min(2).max(200),
+    type: z.enum(['expense','revenue']),
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { error } = await supabase.from('financial_categories')
+    .insert({ ...parsed.data, organization_id: orgId, created_by: user.id });
+  if (error) return { error: error.message };
+  revalidatePath('/finance');
+  return { ok: true };
+}
