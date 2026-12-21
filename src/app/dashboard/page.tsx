@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import Shell from '@/components/Shell';
 import CreateOrg from '@/components/CreateOrg';
-import { orgData, financeTotals } from '@/lib/data';
+import { orgData, financeTotals, contractTotals } from '@/lib/data';
 import { formatCents } from '@/lib/money';
 import { dict } from '@/lib/i18n';
 export default async function Dashboard() {
@@ -15,6 +15,13 @@ export default async function Dashboard() {
     supabase.from('tasks').select('id', { count: 'exact', head: true }).eq('organization_id', orgId).is('deleted_at', null).neq('status', 'done').lt('due_date', today),
   ]);
   const fin = await financeTotals(supabase, orgId);
+  const con = await contractTotals(supabase, orgId);
+  const conCards = [
+    [t.totalContractValue, con.totalValue],
+    [t.totalClaimsNet, con.claimsNet],
+    [t.retentionHeld, con.retentionHeld],
+    [t.pdTotal, con.priceDifferences],
+  ] as const;
   const finCards = [
     [t.totalExpenses, fin.totalExpenses],
     [t.totalRevenues, fin.totalRevenues],

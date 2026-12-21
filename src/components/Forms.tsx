@@ -3,6 +3,11 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { dict, type Locale } from '@/lib/i18n';
 import { saveProject, archiveProject, savePhase, saveTask, setTaskStatus, saveExpense, saveRevenue, saveCategory, archiveFinance } from '@/lib/actions';
+import { saveContract, saveContractItem, saveClaim, setClaimStatus,
+  savePriceDifference, archiveContract } from '@/lib/actions';
+import { formatCents, toCents } from '@/lib/money';
+import { qtyMilli, percentBp, indexScaled, lineAmountCents, percentOfCents,
+  priceDifferenceCents } from '@/lib/decimal';
 
 const input = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand bg-white';
 const label = 'mb-1 block text-xs font-semibold text-muted';
@@ -186,4 +191,185 @@ export function FinanceForm({ locale, kind, projects, categories, record, fixedP
 export function ArchiveFinanceButton({ locale, table, id }: { locale: Locale; table: string; id: string }) {
   const t = dict[locale]; const router = useRouter();
   return <button className={btnGhost} onClick={async () => { await archiveFinance(table, id); router.refresh(); }}>{t.archive}</button>;
+}
+
+// --- Contracts & Claims (Phase 4) ---
+
+export function ContractForm({ locale, projects, contract }:
+  { locale: Locale; projects: Opt[]; contract?: any }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(saveContract, () => setOpen(false));
+  if (!open) return <button className={contract ? btnGhost : btn} onClick={() => setOpen(true)}>{contract ? t.edit : t.newContract}</button>;
+  return <form onSubmit={submit} className="mb-6 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    {contract && <input type="hidden" name="id" value={contract.id} />}
+    <div className="sm:col-span-2"><label className={label}>{t.contractTitle} *</label>
+      <input name="title" required minLength={2} defaultValue={contract?.title ?? ''} className={input} /></div>
+    <div><label className={label}>{t.contractNumber}</label>
+      <input name="contract_number" defaultValue={contract?.contract_number ?? ''} className={input} /></div>
+    <div><label className={label}>{t.client}</label>
+      <input name="client_name" defaultValue={contract?.client_name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.project}</label>
+      <select name="project_id" defaultValue={contract?.project_id ?? ''} className={input}>
+        <option value="">{t.general}</option>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></div>
+    <div><label className={label}>{t.status}</label>
+      <select name="status" defaultValue={contract?.status ?? 'draft'} className={input}>
+        {(['draft','active','completed','terminated','archived'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
+      </select></div>
+    <div><label className={label}>{t.contractValue}</label>
+      <input name="value" type="number" min="0" step="0.01" defaultValue={contract?.value ?? ''} className={input} /></div>
+    <div><label className={label}>{t.retention}</label>
+      <input name="retention_percent" type="number" min="0" max="100" step="0.01" defaultValue={contract?.retention_percent ?? 5} className={input} /></div>
+    <div><label className={label}>{t.advance}</label>
+      <input name="advance_percent" type="number" min="0" max="100" step="0.01" defaultValue={contract?.advance_percent ?? 0} className={input} /></div>
+    <div><label className={label}>{t.startDate}</label>
+      <input name="start_date" type="date" defaultValue={contract?.start_date ?? ''} className={input} /></div>
+    <div><label className={label}>{t.endDate}</label>
+      <input name="end_date" type="date" defaultValue={contract?.end_date ?? ''} className={input} /></div>
+    <div className="sm:col-span-2"><label className={label}>{t.description}</label>
+      <textarea name="description" rows={2} defaultValue={contract?.description ?? ''} className={input} /></div>
+    {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
+    <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
+      <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
+  </form>;
+}
+
+export function ContractItemForm({ locale, contractId, item }:
+  { locale: Locale; contractId: string; item?: any }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(saveContractItem, () => setOpen(false));
+  if (!open) return <button className={item ? btnGhost : btn} onClick={() => setOpen(true)}>{item ? t.edit : t.newItem}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    <input type="hidden" name="contract_id" value={contractId} />
+    {item && <input type="hidden" name="id" value={item.id} />}
+    <div><label className={label}>{t.itemCode}</label>
+      <input name="item_code" defaultValue={item?.item_code ?? ''} className={input} /></div>
+    <div><label className={label}>{t.unit}</label>
+      <input name="unit" required defaultValue={item?.unit ?? 'م3'} className={input} /></div>
+    <div className="sm:col-span-2"><label className={label}>{t.itemDescription} *</label>
+      <input name="description" required minLength={2} defaultValue={item?.description ?? ''} className={input} /></div>
+    <div><label className={label}>{t.quantity}</label>
+      <input name="quantity" type="number" min="0" step="0.001" defaultValue={item?.quantity ?? ''} className={input} /></div>
+    <div><label className={label}>{t.unitPrice} ({t.egp})</label>
+      <input name="unit_price" type="number" min="0" step="0.01" defaultValue={item?.unit_price ?? ''} className={input} /></div>
+    {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
+    <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
+      <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
+  </form>;
+}
+
+export function ClaimForm({ locale, contract, items, previous, nextNumber }:
+  { locale: Locale; contract: any; items: any[]; previous: Record<string, string>; nextNumber: number }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const [qtys, setQtys] = useState<Record<string, string>>({});
+  const [deductions, setDeductions] = useState('0');
+  const { submit, error, busy } = useSubmit(saveClaim, () => setOpen(false));
+  if (!open) return <button className={btn} onClick={() => setOpen(true)}>{t.newClaim}</button>;
+  const gross = items.reduce((a, it) => a + lineAmountCents(qtyMilli(qtys[it.id] ?? '0'), toCents(it.unit_price)), BigInt(0));
+  const retention = percentOfCents(gross, percentBp(contract.retention_percent));
+  const advance = percentOfCents(gross, percentBp(contract.advance_percent));
+  const net = gross - retention - advance - toCents(deductions || '0');
+  const money = (c: bigint) => `${formatCents(c, locale)} ${t.egp}`;
+  return <form onSubmit={submit} className="mb-6 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    <input type="hidden" name="contract_id" value={contract.id} />
+    <div><label className={label}>{t.claimNumber} *</label>
+      <input name="claim_number" type="number" min="1" required defaultValue={nextNumber} className={input} /></div>
+    <div><label className={label}>{t.status}</label>
+      <select name="status" className={input}>
+        {(['draft','submitted','approved','paid'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
+      </select></div>
+    <div><label className={label}>{t.periodStart}</label><input name="period_start" type="date" className={input} /></div>
+    <div><label className={label}>{t.periodEnd}</label><input name="period_end" type="date" className={input} /></div>
+    <div className="sm:col-span-2 space-y-2">
+      {items.map(it => (
+        <div key={it.id} className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 p-3">
+          <div className="min-w-48 flex-1">
+            <div className="text-sm font-semibold text-navy">{it.item_code ? `${it.item_code} · ` : ''}{it.description}</div>
+            <div className="text-xs text-muted">{t.unitPrice}: {formatCents(toCents(it.unit_price), locale)} {t.egp}/{it.unit}
+              {` · ${t.qtyPrevious}: ${previous[it.id] ?? '0'}`}</div>
+          </div>
+          <div className="w-36"><label className={label}>{t.qtyCurrent}</label>
+            <input name={`qty_${it.id}`} type="number" min="0" step="0.001" value={qtys[it.id] ?? ''}
+              onChange={e => setQtys(q => ({ ...q, [it.id]: e.target.value }))} className={input} /></div>
+          <div className="w-36 text-sm font-bold text-navy">
+            {money(lineAmountCents(qtyMilli(qtys[it.id] ?? '0'), toCents(it.unit_price)))}</div>
+        </div>))}
+    </div>
+    <div><label className={label}>{t.deductions} ({t.egp})</label>
+      <input name="deductions" type="number" min="0" step="0.01" value={deductions}
+        onChange={e => setDeductions(e.target.value)} className={input} /></div>
+    <div><label className={label}>{t.notes}</label><input name="notes" className={input} /></div>
+    <div className="rounded-xl bg-slate-50 p-4 text-sm sm:col-span-2">
+      <div className="flex justify-between"><span>{t.gross}</span><b>{money(gross)}</b></div>
+      <div className="flex justify-between"><span>{t.retentionAmount} ({contract.retention_percent}%)</span><b>-{money(retention)}</b></div>
+      <div className="flex justify-between"><span>{t.advanceRecovery} ({contract.advance_percent}%)</span><b>-{money(advance)}</b></div>
+      <div className="flex justify-between"><span>{t.deductions}</span><b>-{money(toCents(deductions || '0'))}</b></div>
+      <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-base text-navy">
+        <span className="font-bold">{t.netClaim}</span><b>{money(net)}</b></div>
+    </div>
+    {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
+    <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
+      <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
+  </form>;
+}
+
+export function ClaimStatusSelect({ locale, id, status, contractId }:
+  { locale: Locale; id: string; status: string; contractId: string }) {
+  const t = dict[locale]; const router = useRouter();
+  return <select value={status} className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
+    onChange={async e => { await setClaimStatus(id, e.target.value, contractId); router.refresh(); }}>
+    {(['draft','submitted','approved','paid'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
+  </select>;
+}
+
+export function PriceDifferenceForm({ locale, contractId, claims }:
+  { locale: Locale; contractId: string; claims: { id: string; claim_number: number }[] }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ quantity: '', unit_price: '', weight_percent: '97', base_index: '', current_index: '' });
+  const { submit, error, busy } = useSubmit(savePriceDifference, () => setOpen(false));
+  if (!open) return <button className={btn} onClick={() => setOpen(true)}>{t.newPriceDifference}</button>;
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setF(v => ({ ...v, [k]: e.target.value }));
+  const amount = priceDifferenceCents(qtyMilli(f.quantity), toCents(f.unit_price),
+    percentBp(f.weight_percent), indexScaled(f.base_index), indexScaled(f.current_index));
+  return <form onSubmit={submit} className="mb-6 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    <input type="hidden" name="contract_id" value={contractId} />
+    <div className="sm:col-span-2"><label className={label}>{t.itemDescription} *</label>
+      <input name="item_description" required minLength={2} className={input} /></div>
+    <div><label className={label}>{t.element} *</label>
+      <input name="element_name" required minLength={2} placeholder="وقود سائل" className={input} /></div>
+    <div><label className={label}>{t.attachToClaim}</label>
+      <select name="claim_id" className={input}>
+        <option value="">—</option>
+        {claims.map(c => <option key={c.id} value={c.id}>{t.claimNumber} ({c.claim_number})</option>)}
+      </select></div>
+    <div><label className={label}>{t.quantity} *</label>
+      <input name="quantity" type="number" min="0" step="0.001" required value={f.quantity} onChange={set('quantity')} className={input} /></div>
+    <div><label className={label}>{t.unitPrice} ({t.egp}) *</label>
+      <input name="unit_price" type="number" min="0" step="0.01" required value={f.unit_price} onChange={set('unit_price')} className={input} /></div>
+    <div><label className={label}>{t.weight} *</label>
+      <input name="weight_percent" type="number" min="0" max="100" step="0.01" required value={f.weight_percent} onChange={set('weight_percent')} className={input} /></div>
+    <div><label className={label}>{t.baseIndex} *</label>
+      <input name="base_index" type="number" min="0" step="0.0001" required value={f.base_index} onChange={set('base_index')} className={input} /></div>
+    <div><label className={label}>{t.currentIndex} *</label>
+      <input name="current_index" type="number" min="0" step="0.0001" required value={f.current_index} onChange={set('current_index')} className={input} /></div>
+    <div><label className={label}>{t.baseMonth}</label><input name="base_month" placeholder="2023-11" className={input} /></div>
+    <div><label className={label}>{t.accountingMonth}</label><input name="accounting_month" placeholder="2024-09" className={input} /></div>
+    <div className="rounded-xl bg-slate-50 p-4 text-sm sm:col-span-2">
+      <div className="text-muted">{t.pdFormula}</div>
+      <div className="mt-2 flex justify-between text-base text-navy">
+        <span className="font-bold">{t.pdAmount}</span>
+        <b>{formatCents(amount, locale)} {t.egp}</b></div>
+    </div>
+    {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
+    <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
+      <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
+  </form>;
+}
+
+export function ArchiveContractButton({ locale, table, id, contractId }:
+  { locale: Locale; table: string; id: string; contractId?: string }) {
+  const t = dict[locale]; const router = useRouter();
+  return <button className={btnGhost}
+    onClick={async () => { await archiveContract(table, id, contractId); router.refresh(); }}>{t.archive}</button>;
 }

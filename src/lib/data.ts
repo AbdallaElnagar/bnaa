@@ -14,7 +14,7 @@ export async function memberOptions(supabase: any, orgId: string): Promise<{id:s
   const nameById = new Map((profiles ?? []).map((p: any) => [p.id, p.full_name]));
   return (data ?? []).map((m: any) => ({ id: m.id, name: nameById.get(m.user_id) || m.user_id.slice(0, 8) }));
 }
-import { sumCents } from '@/lib/money';
+import { sumCents, toCents } from '@/lib/money';
 // EGP totals (summary currency); other currencies shown per-record in lists.
 export async function financeTotals(supabase: any, orgId: string, projectId?: string) {
   const monthStart = new Date(); monthStart.setDate(1);
@@ -31,4 +31,22 @@ export async function financeTotals(supabase: any, orgId: string, projectId?: st
   const monthRevenues = sumCents(r.filter((x: any) => x.revenue_date >= ms));
   return { totalExpenses, totalRevenues, net: totalRevenues - totalExpenses,
     monthExpenses, monthRevenues, monthNet: monthRevenues - monthExpenses };
+}
+export async function contractTotals(supabase: any, orgId: string) {
+  const [{ data: contracts }, { data: claims }, { data: diffs }] = await Promise.all([
+    supabase.from('contracts').select('value').eq('organization_id', orgId).is('deleted_at', null),
+    supabase.from('claims').select('net_amount, retention_amount, status')
+      .eq('organization_id', orgId).is('deleted_at', null),
+    supabase.from('price_differences').select('amount')
+      .eq('organization_id', orgId).is('deleted_at', null),
+  ]);
+  const sum = (rows: any[] | null, key: string) =>
+    (rows ?? []).reduce((a: bigint, r: any) => a + toCents(r[key]), BigInt(0));
+  return {
+    contractCount: contracts?.length ?? 0,
+    totalValue: sum(contracts, 'value'),
+    claimsNet: sum(claims, 'net_amount'),
+    retentionHeld: sum(claims, 'retention_amount'),
+    priceDifferences: sum(diffs, 'amount'),
+  };
 }
