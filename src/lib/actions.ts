@@ -44,11 +44,91 @@ async function orgContext() {
 }
 function formObj(fd: FormData) { return Object.fromEntries(fd.entries()); }
 
+// --- Subscription plan limits (enforced server-side) ---
+// Trial/active subscription determines limits from subscription_plans.limits
+// ({users, projects, storage_mb}; a missing key means unlimited). An expired
+// trial/period or a cancelled subscription blocks creates (edits, archives,
+// status changes and choosing/renewing a plan stay allowed). No subscription
+// row yet (brand-new org) falls back to Starter limits so onboarding works
+// until a plan is chosen; pre-migration-0007 databases (tables missing)
+// fail open, matching the other pre-migration fallbacks in this file.
+type PlanLimits = { users?: number | null; projects?: number | null; storage_mb?: number | null };
+const STARTER_LIMITS: PlanLimits = { users: 5, projects: 10, storage_mb: 1024 };
+const SUB_BLOCKED = 'اشتراك شركتك منتهي أو ملغي، فالإضافة متوقفة مؤقتًا. '
+  + 'جدّد الاشتراك أو اختر خطة من الإعدادات > الاشتراك. '
+  + '(Subscription expired or cancelled — renew or choose a plan in Settings > Subscription.)';
+const limitMsg = (ar: string, en: string) =>
+  `وصلت لحد خطتك الحالية: ${ar}. رقّي خطتك من الإعدادات > الاشتراك لإضافة المزيد. `
+  + `(Plan limit reached: ${en}. Upgrade in Settings > Subscription.)`;
+
+async function subscriptionState(supabase: any, orgId: string):
+  Promise<{ blocked: string | null; limits: PlanLimits | null }> {
+  const { data: sub, error } = await supabase.from('organization_subscriptions')
+    .select('plan_key, status, trial_ends_at, current_period_end')
+    .eq('organization_id', orgId).maybeSingle();
+  if (error) return { blocked: null, limits: null }; // tables not migrated yet
+  if (!sub) return { blocked: null, limits: STARTER_LIMITS };
+  const now = Date.now();
+  const expired = sub.status === 'cancelled'
+    || (sub.status === 'trial' && sub.trial_ends_at
+        && new Date(sub.trial_ends_at).getTime() < now)
+    || (sub.status === 'active' && sub.current_period_end
+        && new Date(sub.current_period_end).getTime() < now);
+  const { data: plan } = await supabase.from('subscription_plans')
+    .select('limits').eq('key', sub.plan_key).maybeSingle();
+  const raw = (plan?.limits ?? {}) as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const limits: PlanLimits = { users: num(raw.users), projects: num(raw.projects),
+    storage_mb: num(raw.storage_mb) };
+  return { blocked: expired ? SUB_BLOCKED : null, limits };
+}
+
+// Returns an Arabic error message when a create must be blocked, else null.
+async function checkCreate(supabase: any, orgId: string,
+  opts: { project?: boolean; invite?: boolean;
+          addBytes?: number; replaceBytes?: number } = {}): Promise<string | null> {
+  const { blocked, limits } = await subscriptionState(supabase, orgId);
+  if (blocked) return blocked;
+  if (!limits) return null;
+  if (opts.project && limits.projects != null) {
+    const { count } = await supabase.from('projects')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', orgId).is('deleted_at', null).neq('status', 'archived');
+    if ((count ?? 0) >= limits.projects)
+      return limitMsg(`${limits.projects} مشاريع`, `${limits.projects} projects`);
+  }
+  if (opts.invite && limits.users != null) {
+    const nowIso = new Date().toISOString();
+    const [members, invites] = await Promise.all([
+      supabase.from('organization_members').select('id', { count: 'exact', head: true })
+        .eq('organization_id', orgId).eq('status', 'active'),
+      supabase.from('organization_invites').select('id', { count: 'exact', head: true })
+        .eq('organization_id', orgId).eq('status', 'pending').gt('expires_at', nowIso),
+    ]);
+    if ((members.count ?? 0) + (invites.count ?? 0) >= limits.users)
+      return limitMsg(`${limits.users} مستخدمين (أعضاء + دعوات معلقة)`,
+        `${limits.users} users (members + pending invites)`);
+  }
+  if (opts.addBytes && limits.storage_mb != null) {
+    const { data: docs } = await supabase.from('documents').select('file_size')
+      .eq('organization_id', orgId).is('deleted_at', null);
+    const used = (docs ?? []).reduce((a: number, d: any) => a + (Number(d.file_size) || 0), 0);
+    const projected = used - (opts.replaceBytes ?? 0) + opts.addBytes;
+    if (projected > limits.storage_mb * 1048576)
+      return limitMsg(
+        `مساحة التخزين ${limits.storage_mb} MB (المستخدم حاليًا ${(used / 1048576).toFixed(1)} MB)`,
+        `${limits.storage_mb} MB storage (${(used / 1048576).toFixed(1)} MB used)`);
+  }
+  return null;
+}
+
 export async function saveProject(fd: FormData) {
   const { supabase, user, orgId } = await orgContext();
   const parsed = projectSchema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data as any;
+  if (!id) { const e = await checkCreate(supabase, orgId, { project: true });
+    if (e) return { error: e }; }
   if (data.client_id) {
     const { data: client } = await supabase.from('clients').select('name')
       .eq('id', data.client_id).eq('organization_id', orgId).is('deleted_at', null).single();
@@ -90,6 +170,7 @@ export async function savePhase(fd: FormData) {
   });
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const { error } = await supabase.from('project_phases')
     .insert({ ...parsed.data, organization_id: orgId, created_by: user.id });
   if (error) return { error: error.message };
@@ -102,6 +183,7 @@ export async function saveTask(fd: FormData) {
   const parsed = taskSchema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   if (data.status === 'done') data.progress = 100;
   const q = id
     ? supabase.from('tasks').update(data).eq('id', id).eq('organization_id', orgId)
@@ -147,6 +229,7 @@ async function saveFinance(table: 'expenses' | 'revenues', fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data as any;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const dateKey = table === 'expenses' ? 'expense_date' : 'revenue_date';
   if (!data[dateKey]) data[dateKey] = new Date().toISOString().slice(0, 10);
   const q = id
@@ -181,6 +264,7 @@ export async function saveCategory(fd: FormData) {
   });
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const { error } = await supabase.from('financial_categories')
     .insert({ ...parsed.data, organization_id: orgId, created_by: user.id });
   if (error) return { error: error.message };
@@ -211,6 +295,7 @@ export async function saveContract(fd: FormData) {
   const parsed = contractSchema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const q = id
     ? supabase.from('contracts').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('contracts').insert({ ...data, organization_id: orgId, created_by: user.id });
@@ -244,6 +329,7 @@ export async function saveContractItem(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const q = id
     ? supabase.from('contract_items').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('contract_items').insert({ ...data, organization_id: orgId, created_by: user.id });
@@ -289,6 +375,7 @@ export async function saveClaim(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const data = parsed.data;
+  { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const { data: contract } = await supabase.from('contracts').select('id')
     .eq('id', data.contract_id).eq('organization_id', orgId).is('deleted_at', null).single();
   if (!contract) return { error: 'contract not found' };
@@ -354,6 +441,7 @@ export async function savePriceDifference(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const data = parsed.data;
+  { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   // Server-side amount check (DB generated column stores the same value).
   const amount = priceDifferenceCents(qtyMilli(data.quantity), toCents(data.unit_price),
     percentBp(data.weight_percent), indexScaled(data.base_index), indexScaled(data.current_index));
@@ -382,6 +470,7 @@ export async function saveSupplier(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const q = id
     ? supabase.from('suppliers').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('suppliers').insert({ ...data, organization_id: orgId, created_by: user.id });
@@ -414,6 +503,7 @@ export async function savePurchaseOrder(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data as any;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   if (!data.order_date) data.order_date = new Date().toISOString().slice(0, 10);
   const q = id
     ? supabase.from('purchase_orders').update(data).eq('id', id).eq('organization_id', orgId)
@@ -446,6 +536,7 @@ export async function savePOItem(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const q = id
     ? supabase.from('purchase_order_items').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('purchase_order_items').insert({ ...data, organization_id: orgId, created_by: user.id });
@@ -483,6 +574,7 @@ export async function saveInventoryItem(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, opening_quantity, ...data } = parsed.data as any;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   if (id) {
     // quantity_on_hand is ledger-driven; never edited directly.
     const { error } = await supabase.from('inventory_items').update(data)
@@ -517,6 +609,7 @@ export async function saveStockMovement(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const data = parsed.data as any;
+  { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const qty = qtyMilli(data.quantity);
   if (data.movement_type !== 'adjustment' && qty <= BigInt(0))
     return { error: 'quantity must be > 0' };
@@ -554,6 +647,7 @@ export async function saveClient(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const q = id
     ? supabase.from('clients').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('clients').insert({ ...data, organization_id: orgId, created_by: user.id });
@@ -576,6 +670,7 @@ export async function saveEmployee(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data;
+  if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const q = id
     ? supabase.from('employees').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('employees').insert({ ...data, organization_id: orgId, created_by: user.id });
@@ -597,6 +692,7 @@ export async function markAttendance(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const data = parsed.data as any;
+  { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   if (!data.attendance_date) data.attendance_date = new Date().toISOString().slice(0, 10);
   const { data: employee } = await supabase.from('employees').select('id')
     .eq('id', data.employee_id).eq('organization_id', orgId).is('deleted_at', null).single();
@@ -647,6 +743,18 @@ export async function saveDocument(fd: FormData) {
     if (data.file_size != null && data.file_size > MAX_DOCUMENT_BYTES)
       return { error: 'file exceeds 20 MB' };
     data.storage_path = storage_path;
+  }
+  if (!id || storage_path) {
+    // Replacing a file frees the old file's bytes before counting the new one.
+    let replaceBytes = 0;
+    if (id && storage_path) {
+      const { data: existing } = await supabase.from('documents').select('file_size')
+        .eq('id', id).eq('organization_id', orgId).maybeSingle();
+      replaceBytes = Number(existing?.file_size) || 0;
+    }
+    const e = await checkCreate(supabase, orgId,
+      { addBytes: data.file_size ?? 0, replaceBytes });
+    if (e) return { error: e };
   }
   const q = id
     ? supabase.from('documents').update(data).eq('id', id).eq('organization_id', orgId)
@@ -800,6 +908,8 @@ export async function createInvite(fd: FormData) {
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   if (parsed.data.role_key === 'owner' && role !== 'owner')
     return { error: 'only an owner can invite an owner' };
+  { const e = await checkCreate(supabase, orgId, { invite: true });
+    if (e) return { error: e }; }
   const { randomBytes, createHash } = await import('node:crypto');
   const { headers } = await import('next/headers');
   const token = randomBytes(32).toString('base64url');

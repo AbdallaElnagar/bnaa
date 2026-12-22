@@ -12,6 +12,25 @@ export default async function Page() {
   const role = (org as any)?.role_key as string | undefined;
   const canManage = role === 'owner' || role === 'admin';
   const { plans, subscription, payments } = await subscriptionData(supabase, orgId);
+  // Current usage vs plan limits (members + pending invites, projects, storage).
+  const nowIso = new Date().toISOString();
+  const [membersQ, invitesQ, projectsQ, docsQ] = await Promise.all([
+    supabase.from('organization_members').select('id', { count: 'exact', head: true })
+      .eq('organization_id', orgId).eq('status', 'active'),
+    supabase.from('organization_invites').select('id', { count: 'exact', head: true })
+      .eq('organization_id', orgId).eq('status', 'pending').gt('expires_at', nowIso),
+    supabase.from('projects').select('id', { count: 'exact', head: true })
+      .eq('organization_id', orgId).is('deleted_at', null).neq('status', 'archived'),
+    supabase.from('documents').select('file_size')
+      .eq('organization_id', orgId).is('deleted_at', null),
+  ]);
+  const usage = {
+    users: (membersQ.count ?? 0) + (invitesQ.count ?? 0),
+    projects: projectsQ.count ?? 0,
+    storageMb: Math.round(((docsQ.data ?? [])
+      .reduce((a: number, d: any) => a + (Number(d.file_size) || 0), 0) / 1048576) * 10) / 10,
+  };
+  const currentLimits = plans.find((x: any) => x.key === subscription?.plan_key)?.limits ?? {};
   const planName = (key?: string) => {
     const p = plans.find((x: any) => x.key === key);
     return p ? (locale === 'ar' ? p.name_ar : p.name_en) : (key ?? '—');
@@ -38,6 +57,12 @@ export default async function Page() {
           {subscription.current_period_end ? ` · ${t.periodEnds}: ${fmtDate(subscription.current_period_end)}` : ''}
         </div>
       </> : <p className="mt-1 text-muted">{t.noSubscription}</p>}
+      <div className="mt-3 text-sm text-muted">
+        <span className="font-semibold text-navy">{t.currentUsage}:</span>{' '}
+        {usage.users}{currentLimits.users != null ? ` / ${currentLimits.users}` : ''} {t.limitUsers}
+        {' · '}{usage.projects}{currentLimits.projects != null ? ` / ${currentLimits.projects}` : ''} {t.limitProjects}
+        {' · '}{usage.storageMb}{currentLimits.storage_mb != null ? ` / ${currentLimits.storage_mb}` : ''} {t.limitStorage}
+      </div>
       {!canManage && <p className="mt-2 text-sm text-muted">{t.ownerAdminOnly}</p>}
     </div>
 
@@ -47,19 +72,14 @@ export default async function Page() {
         const isCurrent = subscription?.plan_key === p.key;
         return <div key={p.key} className={`rounded-2xl bg-surface p-5 shadow-sm ${isCurrent ? 'ring-2 ring-brand' : ''}`}>
           <div className="text-lg font-bold text-navy">{locale === 'ar' ? p.name_ar : p.name_en}</div>
-          <div className="mt-2 text-2xl font-bold text-navy">
-            {formatMoney(p.price_monthly, locale)} <span className="text-sm text-muted">{t.egp} / {t.perMonth}</span>
-          </div>
-          <div className="text-sm text-muted">
-            {formatMoney(p.price_annual, locale)} {t.egp} / {t.perYear}
-          </div>
           <div className="mt-3 text-sm text-muted">
             <div className="font-semibold text-navy">{t.planLimits}</div>
             {limits.users != null && <div>{limits.users} {t.limitUsers}</div>}
             {limits.projects != null && <div>{limits.projects} {t.limitProjects}</div>}
             {limits.storage_mb != null && <div>{limits.storage_mb} {t.limitStorage}</div>}
           </div>
-          <ChoosePlanForm locale={locale} planKey={p.key} disabled={!canManage} />
+          <ChoosePlanForm locale={locale} planKey={p.key} disabled={!canManage}
+            priceMonthly={p.price_monthly} priceAnnual={p.price_annual} />
         </div>;
       })}
     </div>

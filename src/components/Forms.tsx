@@ -15,7 +15,7 @@ import { createClient } from '@/lib/supabase/client';
 import { DOCUMENTS_BUCKET, DOCUMENT_ACCEPT, MAX_DOCUMENT_BYTES,
   isAllowedDocument, documentExtension, documentMime,
   safeDocumentFileName } from '@/lib/document-files';
-import { formatCents, toCents } from '@/lib/money';
+import { formatCents, formatMoney, toCents } from '@/lib/money';
 import { qtyMilli, percentBp, indexScaled, lineAmountCents, percentOfCents,
   priceDifferenceCents } from '@/lib/decimal';
 
@@ -755,7 +755,9 @@ export function ArchivePeopleButton({ locale, table, id }:
     onClick={async () => { await archivePeople(table, id); router.refresh(); }}>{t.archive}</button>;
 }
 
-export function ChoosePlanForm({ locale, planKey, disabled }: { locale: Locale; planKey: string; disabled?: boolean }) {
+export function ChoosePlanForm({ locale, planKey, disabled, priceMonthly, priceAnnual }:
+  { locale: Locale; planKey: string; disabled?: boolean;
+    priceMonthly?: string | number; priceAnnual?: string | number }) {
   const t = dict[locale]; const router = useRouter();
   const [cycle, setCycle] = useState<'monthly' | 'annual'>('monthly');
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState(false);
@@ -765,8 +767,26 @@ export function ChoosePlanForm({ locale, planKey, disabled }: { locale: Locale; 
     setBusy(false);
     if (res?.error) setError(res.error); else { setDone(true); router.refresh(); }
   }
+  // Displayed price follows the selected billing cycle.
+  const monthlyCents = toCents(priceMonthly);
+  const annualCents = toCents(priceAnnual);
+  const price = cycle === 'annual' ? priceAnnual : priceMonthly;
+  const otherPrice = cycle === 'annual' ? priceMonthly : priceAnnual;
+  const savings = monthlyCents * BigInt(12) - annualCents;
   return <form onSubmit={submit} className="mt-4 space-y-2">
     <input type="hidden" name="plan_key" value={planKey} />
+    {price != null && <div>
+      <div className="text-2xl font-bold text-navy">
+        {formatMoney(price, locale)} <span className="text-sm text-muted">{t.egp} / {cycle === 'annual' ? t.perYear : t.perMonth}</span>
+      </div>
+      <div className="text-sm text-muted">
+        {formatMoney(otherPrice, locale)} {t.egp} / {cycle === 'annual' ? t.perMonth : t.perYear}
+        {cycle === 'annual' && annualCents > BigInt(0) &&
+          <> · {formatCents(annualCents / BigInt(12), locale)} {t.egp} {t.equivalentMonthly}</>}
+        {cycle === 'annual' && savings > BigInt(0) &&
+          <> · <span className="font-semibold text-emerald-700">{t.youSave} {formatCents(savings, locale)} {t.egp}</span></>}
+      </div>
+    </div>}
     <label className={label}>{t.billingCycle}</label>
     <select name="billing_cycle" value={cycle} onChange={e => setCycle(e.target.value as any)} className={input} disabled={disabled}>
       <option value="monthly">{t.monthly}</option>
