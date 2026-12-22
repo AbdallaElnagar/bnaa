@@ -304,6 +304,11 @@ export default async function Home() {
       <footer className="bg-[#0B1728] py-7 text-center text-sm text-slate-300">
         <span className="inline-flex items-center gap-2">
           <Logo size={26} />{t.app} — {t.tagline}</span>
+        <nav className="mt-3 flex flex-wrap justify-center gap-5 font-semibold">
+          <Link href="/privacy" className="hover:text-white">{locale === 'ar' ? 'سياسة الخصوصية' : 'Privacy Policy'}</Link>
+          <Link href="/terms" className="hover:text-white">{locale === 'ar' ? 'شروط الاستخدام' : 'Terms of Use'}</Link>
+          <Link href="/contact" className="hover:text-white">{locale === 'ar' ? 'تواصل معنا' : 'Contact us'}</Link>
+        </nav>
       </footer>
     </div>
   );

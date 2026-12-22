@@ -3,11 +3,12 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { requireSession } from '@/lib/session';
 import { toCents } from '@/lib/money';
-import { qtyMilli, percentBp, indexScaled, percentOfCents,
+import { qtyMilli, percentBp, indexScaled,
   priceDifferenceCents, centsToString, milliToString } from '@/lib/decimal';
 import { paymobConfigured, createPaymobCheckout } from '@/lib/paymob';
 import { DOCUMENTS_BUCKET, MAX_DOCUMENT_BYTES, isAllowedDocument } from '@/lib/document-files';
 import { notifyUsers, notifyRoles } from '@/lib/notify';
+import { computeClaimTotals } from '@/lib/claims';
 import { sendInviteEmail } from '@/lib/email';
 
 const opt = (max = 500) => z.string().trim().max(max).optional().transform(v => v || null);
@@ -369,11 +370,14 @@ async function recomputeClaim(supabase: any, orgId: string, claimId: string) {
     supabase.from('claim_items').select('amount').eq('claim_id', claimId).is('deleted_at', null),
     supabase.from('price_differences').select('amount').eq('claim_id', claimId).is('deleted_at', null),
   ]);
-  const gross = (items ?? []).reduce((a: bigint, r: any) => a + toCents(r.amount), BigInt(0));
-  const pdTotal = (diffs ?? []).reduce((a: bigint, r: any) => a + toCents(r.amount), BigInt(0));
-  const retention = percentOfCents(gross, percentBp(contract?.retention_percent ?? 0));
-  const advance = percentOfCents(gross, percentBp(contract?.advance_percent ?? 0));
-  const net = gross - retention - advance - toCents(claim.deductions) + pdTotal;
+  const { gross, retention, advanceRecovery: advance,
+    priceDifferencesTotal: pdTotal, net } = computeClaimTotals({
+    itemAmounts: (items ?? []).map((r: any) => r.amount),
+    priceDifferenceAmounts: (diffs ?? []).map((r: any) => r.amount),
+    retentionPercent: contract?.retention_percent,
+    advancePercent: contract?.advance_percent,
+    deductions: claim.deductions,
+  });
   await supabase.from('claims').update({
     gross_amount: centsToString(gross), retention_amount: centsToString(retention),
     advance_recovery: centsToString(advance),
@@ -902,26 +906,19 @@ export async function choosePlan(fd: FormData) {
     .select('key, price_monthly, price_annual, currency, is_active')
     .eq('key', plan_key).single();
   if (!plan || !plan.is_active) return { error: 'plan not found' };
-  const amount = billing_cycle === 'annual' ? plan.price_annual : plan.price_monthly;
   const connected = paymobConfigured();
-  const { data: payment, error: payError } = await supabase
-    .from('subscription_payments').insert({
-      organization_id: orgId, plan_key, billing_cycle, amount,
-      currency: plan.currency ?? 'EGP', status: 'pending',
-      provider: connected ? 'paymob' : 'not_connected',
-      provider_ref: null, paid_at: null, created_by: user.id,
-    }).select('id').single();
-  if (payError) return { error: payError.message };
-  const { data: existing } = await supabase.from('organization_subscriptions')
-    .select('id').eq('organization_id', orgId).maybeSingle();
-  if (!existing) {
-    const trialEnds = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-    const { error: subError } = await supabase.from('organization_subscriptions').insert({
-      organization_id: orgId, plan_key, status: 'trial', billing_cycle,
-      trial_ends_at: trialEnds, created_by: user.id,
-    });
-    if (subError) return { error: subError.message };
-  }
+  // Amount and trial creation are server-side in the RPC (migration 14):
+  // clients have no insert/update policy on payments/subscriptions, so a
+  // tampered request cannot set its own price or extend its own trial.
+  const { data: created, error: payError } = await supabase
+    .rpc('create_subscription_payment', {
+      p_organization_id: orgId, p_plan_key: plan_key,
+      p_billing_cycle: billing_cycle,
+      p_provider: connected ? 'paymob' : 'not_connected',
+    }).single();
+  if (payError || !created) return { error: payError?.message ?? 'payment failed' };
+  const payment = { id: (created as any).payment_id as string };
+  const amount = (created as any).amount;
   revalidatePath('/settings/subscription'); revalidatePath('/settings');
   revalidatePath('/dashboard');
   if (!connected) return { ok: true, pending: true, notConnected: true };
@@ -935,10 +932,10 @@ export async function choosePlan(fd: FormData) {
     });
     // Best-effort correlation ids (needs migration 11 for provider_order_id;
     // webhook can still match by special_reference = payment id).
-    await supabase.from('subscription_payments')
-      .update({ provider_ref: checkout.intentionId,
-        provider_order_id: checkout.orderId })
-      .eq('id', payment.id).eq('organization_id', orgId);
+    await supabase.rpc('set_payment_provider_ref', {
+      p_payment_id: payment.id, p_provider_ref: checkout.intentionId,
+      p_provider_order_id: checkout.orderId,
+    });
     return { ok: true, pending: true, checkoutUrl: checkout.checkoutUrl };
   } catch {
     return { ok: true, pending: true, gatewayError: true };

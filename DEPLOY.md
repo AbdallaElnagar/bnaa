@@ -101,3 +101,33 @@ distribution), wrap the same web app with Tauri (small, Rust) or
 Electron. That needs a Windows build machine/CI and code-signing
 certificate, and by itself does not add offline data sync — the PWA
 above covers the installable-desktop need without that overhead.
+
+## 8. Audit hardening migration 14 (required before commercial launch)
+Run `supabase/migrations/20261222000014_audit_hardening.sql` once in the
+Supabase SQL Editor, together with (or before) deploying the code that
+calls `create_subscription_payment` / `process_paymob_payment`. It removes
+all client write policies on subscriptions/payments, makes Paymob
+settlement atomic/idempotent (service-role RPC only), and adds DB guard
+triggers for members, invites, notifications, organizations, profiles,
+inventory ledger, document file sizes, and claim/PO totals.
+Run the automated checks before every deploy: `npm test && npm run build`.
+
+## 9. Backups, restore drill, and audit logs
+- Supabase plan backups: confirm the project's backup schedule in
+  Supabase Dashboard → Database → Backups (daily backups / PITR depend on
+  plan). A backup that was never restored is not a backup.
+- Restore drill (quarterly, and before first paying customer): restore
+  the latest backup into a separate Supabase project, run all migrations
+  in order if needed, point a preview deploy at it, and verify login,
+  one company's projects/claims, document download, and subscription
+  state. Record date, backup timestamp, and result here.
+- Storage files are NOT covered by database backups alone: keep the
+  `documents` bucket in the backup plan (Supabase storage backup /
+  periodic export) and verify a signed download after each drill.
+- Audit logs: `audit_logs` records organization creation, invite
+  acceptance, and subscription payment lifecycle (created/paid/failed/
+  refunded). It is append-only for clients (no insert/update/delete
+  policy; select is org-member only). Review it from the SQL editor when
+  investigating billing or membership disputes; do not edit rows by hand.
+- Secrets: service-role, Paymob, and Resend keys live only in Vercel env
+  vars. Rotate them if a team member with access leaves.

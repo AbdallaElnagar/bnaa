@@ -46,6 +46,15 @@ export default function AuthForm({ mode, locale, next }: { mode: 'login' | 'regi
       <p className="mt-4 text-center text-sm text-muted">
         <Link className="text-brand" href={`${mode === 'login' ? '/register' : '/login'}${dest !== '/dashboard' ? `?next=${encodeURIComponent(dest)}` : ''}`}>
           {mode === 'login' ? t.noAccount : t.haveAccount}</Link></p>
+      {mode === 'login' && <p className="mt-3 text-center text-sm">
+        <Link className="text-brand" href="/reset-password">{t.app === 'بنّاء' ? 'نسيت كلمة المرور؟' : 'Forgot your password?'}</Link></p>}
+      <p className="mt-3 text-center text-xs text-muted">
+        <Link className="hover:text-brand" href="/privacy">{t.app === 'بنّاء' ? 'سياسة الخصوصية' : 'Privacy Policy'}</Link>
+        {' · '}
+        <Link className="hover:text-brand" href="/terms">{t.app === 'بنّاء' ? 'شروط الاستخدام' : 'Terms of Use'}</Link>
+        {' · '}
+        <Link className="hover:text-brand" href="/contact">{t.app === 'بنّاء' ? 'تواصل معنا' : 'Contact us'}</Link>
+      </p>
     </form>
   );
 }
