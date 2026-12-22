@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { dict, type Locale } from '@/lib/i18n';
+import Logo from './Logo';
 export default function AuthForm({ mode, locale, next }: { mode: 'login' | 'register'; locale: Locale; next?: string }) {
   const dest = next && next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard';
   const t = dict[locale]; const router = useRouter();
@@ -28,7 +29,7 @@ export default function AuthForm({ mode, locale, next }: { mode: 'login' | 'regi
   return (
     <form onSubmit={submit} className="w-full max-w-md rounded-2xl bg-surface p-8 shadow-sm">
       <div className="mb-6 text-center">
-        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-navy text-xl font-bold text-white">ب</div>
+        <Logo size={72} className="mx-auto mb-3 rounded-2xl" />
         <h1 className="text-2xl font-bold text-navy">{t.app}</h1>
         <p className="mt-1 text-sm text-muted">{t.tagline}</p>
       </div>

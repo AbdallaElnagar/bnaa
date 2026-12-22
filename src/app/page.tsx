@@ -7,6 +7,7 @@ import {
 import { createClient } from '@/lib/supabase/server';
 import { dict, type Locale } from '@/lib/i18n';
 import LanguageToggle from '@/components/LanguageToggle';
+import Logo from '@/components/Logo';
 
 // Fallback mirrors the seeded placeholder prices; used only until migration
 // 12 makes active plans publicly readable (or if the DB is unreachable).
@@ -41,7 +42,7 @@ export default async function Home() {
     <div className="min-h-screen bg-[#F5F7FA]">
       <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 md:px-6">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald2 font-bold text-white">ب</div>
+          <Logo size={44} />
           <div>
             <div className="font-bold text-navy">{t.app}</div>
             <div className="text-xs text-muted">{t.tagline}</div>
@@ -60,6 +61,7 @@ export default async function Home() {
 
       <section className="bg-navy text-white">
         <div className="mx-auto max-w-6xl px-4 py-16 text-center md:px-6 md:py-24">
+          <Logo size={112} className="mx-auto mb-6 rounded-3xl shadow-lg" />
           <span className="inline-block rounded-full bg-emerald2/20 px-4 py-1.5 text-sm font-semibold text-emerald-300">
             {t.freeTrialMonth}</span>
           <h1 className="mx-auto mt-6 max-w-3xl text-3xl font-extrabold leading-snug md:text-5xl md:leading-snug">
@@ -127,7 +129,7 @@ export default async function Home() {
       </section>
 
       <footer className="border-t border-slate-200 py-6 text-center text-sm text-muted">
-        {t.app} — {t.tagline}
+        <span className="inline-flex items-center gap-2"><Logo size={24} />{t.app} — {t.tagline}</span>
       </footer>
     </div>
   );

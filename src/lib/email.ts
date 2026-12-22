@@ -90,7 +90,9 @@ export function arabicEmailHtml(opts: {
   font-family:Tahoma,Arial,sans-serif;color:#172033">
   <div style="max-width:560px;margin:24px auto;background:#ffffff;
     border-radius:16px;padding:32px">
-    <div style="color:#14243A;font-size:22px;font-weight:bold;margin-bottom:20px">بنّاء</div>
+    ${appUrl('/logo.png')
+      ? `<div style="margin-bottom:20px"><img src="${escapeHtml(appUrl('/logo.png') as string)}" width="64" height="64" alt="بنّاء — Benaa" style="border-radius:14px;display:block"></div>`
+      : '<div style="color:#14243A;font-size:22px;font-weight:bold;margin-bottom:20px">بنّاء</div>'}
     <h1 style="font-size:19px;color:#14243A;margin:0 0 12px">${escapeHtml(opts.heading)}</h1>
     <p style="font-size:15px;line-height:1.9;margin:0">${escapeHtml(opts.body)}</p>
     ${button}

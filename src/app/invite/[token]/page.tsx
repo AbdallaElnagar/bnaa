@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import LanguageToggle from '@/components/LanguageToggle';
+import Logo from '@/components/Logo';
 import { AcceptInviteButton } from '@/components/Forms';
 import { createClient } from '@/lib/supabase/server';
 import { dict } from '@/lib/i18n';
@@ -16,7 +17,7 @@ export default async function Page({ params }: { params: Promise<{ token: string
     <div className="self-end"><LanguageToggle locale={locale} /></div>
     <div className="w-full max-w-md rounded-2xl bg-surface p-8 shadow-sm">
       <div className="mb-6 text-center">
-        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-navy text-xl font-bold text-white">ب</div>
+        <Logo size={72} className="mx-auto mb-3 rounded-2xl" />
         <h1 className="text-2xl font-bold text-navy">{t.inviteTitle}</h1>
         <p className="mt-1 text-sm text-muted">{t.tagline}</p>
       </div>

@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/client';
 import { dict, type Locale } from '@/lib/i18n';
 import LanguageToggle from './LanguageToggle';
 import NotificationBell from './NotificationBell';
+import Logo from './Logo';
 import type { ReactNode } from 'react';
 export default function Shell({ locale, orgName, children }: { locale: Locale; orgName?: string; children: ReactNode }) {
   const t = dict[locale]; const path = usePathname(); const router = useRouter();
@@ -23,7 +24,7 @@ export default function Shell({ locale, orgName, children }: { locale: Locale; o
     <div className="flex min-h-screen">
       <aside className="hidden w-64 shrink-0 flex-col bg-navy text-white md:flex">
         <div className="flex items-center gap-3 px-5 py-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald2 font-bold">ب</div>
+          <Logo size={40} />
           <div><div className="font-bold">{t.app}</div>
           <div className="text-xs text-slate-300">{orgName ?? ''}</div></div>
         </div>
@@ -38,7 +39,7 @@ export default function Shell({ locale, orgName, children }: { locale: Locale; o
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-slate-200 bg-surface px-4 py-3 md:px-6">
-          <span className="font-bold text-navy md:hidden">{t.app}</span>
+          <span className="flex items-center gap-2 font-bold text-navy md:hidden"><Logo size={32} />{t.app}</span>
           <span className="hidden text-sm text-muted md:block">{t.tagline}</span>
           <div className="flex items-center gap-2"><NotificationBell locale={locale} /><LanguageToggle locale={locale} /></div>
         </header>

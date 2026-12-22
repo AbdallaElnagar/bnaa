@@ -7,9 +7,9 @@ export default function OfflinePage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F5F7FA] px-4">
       <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-sm">
-        <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-xl bg-navy text-2xl font-bold text-white">
-          B
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.png" alt="بنّاء — Benaa" width={72} height={72}
+          className="mx-auto mb-5 rounded-2xl" />
         <h1 className="text-xl font-extrabold text-navy">أنت غير متصل بالإنترنت</h1>
         <p className="mt-3 text-sm leading-7 text-muted">
           التطبيق مثبت على جهازك، لكن بيانات شركتك محفوظة بأمان على الخادم
