@@ -73,3 +73,31 @@ ending soon (owners/admins, once per day in the last 7 days), claim status
 changes (owner/admin/project manager/accountant), and low stock
 (owner/admin/procurement officer). Arabic RTL templates; task assignment
 and invite-accepted stay in-app only.
+
+## 7. Installable app (PWA) + offline behaviour
+Benaa is an installable PWA — no app store or installer needed.
+- **Windows (Chrome/Edge):** open https://bnaa.vercel.app, click the
+  install icon in the address bar (or the in-app "Install" banner, or
+  Edge ⋯ → Apps → Install this site as an app). It then opens from the
+  desktop/Start menu in its own window like a desktop app.
+- **Android (Chrome):** open the site → Install banner or ⋮ → Install app.
+- **iPhone/iPad (Safari):** Share → Add to Home Screen.
+- Updates are automatic: the service worker (`public/sw.js`) is served
+  no-cache, so a new deploy replaces the cached shell on next visit.
+
+Offline scope (deliberate, for tenant-data safety): the service worker
+caches ONLY immutable static assets (`/_next/static`, icons, manifest)
+and the public `/offline` page. Authenticated HTML, RSC payloads, API
+responses and Supabase data are network-only and never cached, so no
+company data sits on a shared device and pages never show stale records.
+Offline, the installed app opens to an Arabic/English offline notice;
+viewing/editing data needs a connection. True offline data entry with
+later sync is a separate future project (local DB + conflict handling),
+not part of this PWA shell.
+
+Desktop wrapper option (documented, not built): if a signed Windows
+`.exe`/`.msi` is ever required (e.g. for offline LAN use or store
+distribution), wrap the same web app with Tauri (small, Rust) or
+Electron. That needs a Windows build machine/CI and code-signing
+certificate, and by itself does not add offline data sync — the PWA
+above covers the installable-desktop need without that overhead.
