@@ -8,7 +8,7 @@ import { saveContract, saveContractItem, saveClaim, setClaimStatus,
 import { saveSupplier, savePurchaseOrder, setPOStatus, savePOItem,
   archiveProcurement, saveInventoryItem, saveStockMovement } from '@/lib/actions';
 import { saveClient, saveEmployee, markAttendance, saveDocument,
-  archivePeople } from '@/lib/actions';
+  archivePeople, choosePlan } from '@/lib/actions';
 import { formatCents, toCents } from '@/lib/money';
 import { qtyMilli, percentBp, indexScaled, lineAmountCents, percentOfCents,
   priceDifferenceCents } from '@/lib/decimal';
@@ -659,4 +659,27 @@ export function ArchivePeopleButton({ locale, table, id }:
   const t = dict[locale]; const router = useRouter();
   return <button className={btnGhost}
     onClick={async () => { await archivePeople(table, id); router.refresh(); }}>{t.archive}</button>;
+}
+
+export function ChoosePlanForm({ locale, planKey, disabled }: { locale: Locale; planKey: string; disabled?: boolean }) {
+  const t = dict[locale]; const router = useRouter();
+  const [cycle, setCycle] = useState<'monthly' | 'annual'>('monthly');
+  const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState(false);
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setBusy(true); setError(''); setDone(false);
+    const res = await choosePlan(new FormData(e.currentTarget));
+    setBusy(false);
+    if (res?.error) setError(res.error); else { setDone(true); router.refresh(); }
+  }
+  return <form onSubmit={submit} className="mt-4 space-y-2">
+    <input type="hidden" name="plan_key" value={planKey} />
+    <label className={label}>{t.billingCycle}</label>
+    <select name="billing_cycle" value={cycle} onChange={e => setCycle(e.target.value as any)} className={input} disabled={disabled}>
+      <option value="monthly">{t.monthly}</option>
+      <option value="annual">{t.annual}</option>
+    </select>
+    <button disabled={busy || disabled} className={`${btn} w-full disabled:opacity-50`}>{t.choosePlan}</button>
+    {done && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{t.paymentPending}. {t.gatewayNotConnected}</p>}
+    {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+  </form>;
 }

@@ -86,3 +86,14 @@ export async function peopleTotals(supabase: any, orgId: string) {
   return { clientCount: clients.count ?? 0, employeeCount: employees.count ?? 0,
     documentCount: documents.count ?? 0, presentToday: present.count ?? 0 };
 }
+
+export async function subscriptionData(supabase: any, orgId: string) {
+  const [{ data: plans }, { data: subscription }, { data: payments }] = await Promise.all([
+    supabase.from('subscription_plans').select('*').eq('is_active', true).order('sort_order'),
+    supabase.from('organization_subscriptions').select('*')
+      .eq('organization_id', orgId).maybeSingle(),
+    supabase.from('subscription_payments').select('*')
+      .eq('organization_id', orgId).order('created_at', { ascending: false }).limit(50),
+  ]);
+  return { plans: plans ?? [], subscription: subscription ?? null, payments: payments ?? [] };
+}

@@ -38,7 +38,8 @@ async function orgContext() {
   const { supabase, user, memberships } = await requireSession();
   const orgId = (memberships[0] as any)?.organization_id as string | undefined;
   if (!orgId) throw new Error('no organization');
-  return { supabase, user, orgId };
+  const role = (memberships[0] as any)?.role_key as string | undefined;
+  return { supabase, user, orgId, role };
 }
 function formObj(fd: FormData) { return Object.fromEntries(fd.entries()); }
 
@@ -653,4 +654,46 @@ export async function archivePeople(table: string, id: string) {
   revalidatePath('/clients'); revalidatePath('/employees');
   revalidatePath('/documents'); revalidatePath('/dashboard');
   return { ok: true };
+}
+
+// --- Subscriptions (Phase 7) ---
+// Choosing a plan NEVER fakes payment success: it only creates a pending
+// payment record (gateway not connected yet). An existing subscription's
+// plan/status is left unchanged until a future gateway webhook confirms
+// payment; a brand-new org gets a 14-day trial row for the chosen plan.
+export async function choosePlan(fd: FormData) {
+  const { supabase, user, orgId, role } = await orgContext();
+  if (role !== 'owner' && role !== 'admin') return { error: 'owner/admin only' };
+  const schema = z.object({
+    plan_key: z.enum(['starter','professional','business']),
+    billing_cycle: z.enum(['monthly','annual']),
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { plan_key, billing_cycle } = parsed.data;
+  const { data: plan } = await supabase.from('subscription_plans')
+    .select('key, price_monthly, price_annual, currency, is_active')
+    .eq('key', plan_key).single();
+  if (!plan || !plan.is_active) return { error: 'plan not found' };
+  const amount = billing_cycle === 'annual' ? plan.price_annual : plan.price_monthly;
+  const { error: payError } = await supabase.from('subscription_payments').insert({
+    organization_id: orgId, plan_key, billing_cycle, amount,
+    currency: plan.currency ?? 'EGP', status: 'pending',
+    provider: 'not_connected', provider_ref: null, paid_at: null,
+    created_by: user.id,
+  });
+  if (payError) return { error: payError.message };
+  const { data: existing } = await supabase.from('organization_subscriptions')
+    .select('id').eq('organization_id', orgId).maybeSingle();
+  if (!existing) {
+    const trialEnds = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+    const { error: subError } = await supabase.from('organization_subscriptions').insert({
+      organization_id: orgId, plan_key, status: 'trial', billing_cycle,
+      trial_ends_at: trialEnds, created_by: user.id,
+    });
+    if (subError) return { error: subError.message };
+  }
+  revalidatePath('/settings/subscription'); revalidatePath('/settings');
+  revalidatePath('/dashboard');
+  return { ok: true, pending: true };
 }

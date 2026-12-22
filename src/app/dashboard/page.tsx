@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import Shell from '@/components/Shell';
 import CreateOrg from '@/components/CreateOrg';
-import { orgData, financeTotals, contractTotals, procurementTotals, peopleTotals } from '@/lib/data';
+import { orgData, financeTotals, contractTotals, procurementTotals, peopleTotals, subscriptionData } from '@/lib/data';
 import { formatCents } from '@/lib/money';
 import { dict } from '@/lib/i18n';
 export default async function Dashboard() {
@@ -18,6 +18,8 @@ export default async function Dashboard() {
   const con = await contractTotals(supabase, orgId);
   const proc = await procurementTotals(supabase, orgId);
   const people = await peopleTotals(supabase, orgId);
+  const sub = await subscriptionData(supabase, orgId);
+  const subPlan = sub.plans.find((p: any) => p.key === sub.subscription?.plan_key);
   const conCards = [
     [t.totalContractValue, con.totalValue],
     [t.totalClaimsNet, con.claimsNet],
@@ -43,6 +45,19 @@ export default async function Dashboard() {
         <div className="text-3xl font-bold text-navy">{value}</div>
         <div className="mt-1 text-sm text-muted">{label}</div>
       </Link>))}</div>
+    <h2 className="mb-3 mt-8 text-lg font-bold text-navy">{t.subscriptionSummary}</h2>
+    <Link href="/settings/subscription" className="block rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
+      <div className="text-xl font-bold text-navy">
+        {sub.subscription
+          ? `${subPlan ? (locale === 'ar' ? subPlan.name_ar : subPlan.name_en) : sub.subscription.plan_key} · ${(t as any)[sub.subscription.status] ?? sub.subscription.status}`
+          : t.noSubscription}
+      </div>
+      <div className="mt-1 text-sm text-muted">
+        {sub.subscription?.trial_ends_at
+          ? `${t.trialEnds}: ${String(sub.subscription.trial_ends_at).slice(0, 10)}`
+          : t.viewSubscription}
+      </div>
+    </Link>
     <h2 className="mb-3 mt-8 text-lg font-bold text-navy">{t.procurementSummary}</h2>
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <Link href="/procurement" className="rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
