@@ -13,7 +13,8 @@ export default function CreateOrg({ locale }: { locale: Locale }) {
   }
   return <form onSubmit={submit} className="max-w-md rounded-2xl bg-surface p-6 shadow-sm">
     <h2 className="mb-2 text-lg font-bold text-navy">{t.createOrg}</h2>
-    <p className="mb-4 text-sm text-muted">{t.noOrg}</p>
+    <p className="mb-2 text-sm text-muted">{t.noOrg}</p>
+    <p className="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">{t.freeTrialMonth} — {t.freeTrialMonthHint}</p>
     <input className="mb-4 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none focus:border-brand"
       placeholder={t.orgName} value={name} onChange={e=>setName(e.target.value)} required minLength={2} />
     {error && <p className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}

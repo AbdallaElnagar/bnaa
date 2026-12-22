@@ -845,7 +845,7 @@ export async function archivePeople(table: string, id: string) {
 // Choosing a plan NEVER fakes payment success: it only creates a pending
 // payment record (gateway not connected yet). An existing subscription's
 // plan/status is left unchanged until a future gateway webhook confirms
-// payment; a brand-new org gets a 14-day trial row for the chosen plan.
+// payment; a brand-new org gets a 30-day (full-month) trial row for the chosen plan.
 export async function choosePlan(fd: FormData) {
   const { supabase, user, orgId, role } = await orgContext();
   if (role !== 'owner' && role !== 'admin') return { error: 'owner/admin only' };
@@ -871,7 +871,7 @@ export async function choosePlan(fd: FormData) {
   const { data: existing } = await supabase.from('organization_subscriptions')
     .select('id').eq('organization_id', orgId).maybeSingle();
   if (!existing) {
-    const trialEnds = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+    const trialEnds = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
     const { error: subError } = await supabase.from('organization_subscriptions').insert({
       organization_id: orgId, plan_key, status: 'trial', billing_cycle,
       trial_ends_at: trialEnds, created_by: user.id,

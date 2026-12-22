@@ -54,7 +54,7 @@ export default async function Dashboard() {
       </div>
       <div className="mt-1 text-sm text-muted">
         {sub.subscription?.trial_ends_at
-          ? `${t.trialEnds}: ${String(sub.subscription.trial_ends_at).slice(0, 10)}`
+          ? `${t.freeTrialMonth} · ${t.trialEnds}: ${String(sub.subscription.trial_ends_at).slice(0, 10)}`
           : t.viewSubscription}
       </div>
     </Link>

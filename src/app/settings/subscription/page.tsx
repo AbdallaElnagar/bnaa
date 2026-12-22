@@ -40,6 +40,7 @@ export default async function Page() {
   return <Shell locale={locale} orgName={org?.organizations?.name}>
     <h1 className="mb-2 text-2xl font-bold text-navy">{t.subscription}</h1>
     <p className="mb-2 text-sm text-muted">{t.placeholderPrices}</p>
+    <p className="mb-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">{t.freeTrialMonth} — {t.freeTrialMonthHint}</p>
     <p className="mb-6 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{t.gatewayNotConnected}</p>
 
     <div className="mb-8 rounded-2xl bg-surface p-5 shadow-sm">
