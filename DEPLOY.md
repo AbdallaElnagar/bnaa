@@ -56,3 +56,20 @@ Paymob `notification_url = <APP_URL>/api/webhooks/paymob` and
 Flow: choose plan → pending payment → Paymob hosted checkout → verified
 webhook marks payment paid and activates/renews the subscription period.
 Test with Paymob test-mode keys/integration first, then swap to live keys.
+
+## 6. Transactional email via Resend (optional, env-gated)
+Without these vars the app keeps working: invite links are shown once for
+manual copying and notifications stay in-app only. Email failures never
+break the underlying action; they are logged server-side (status only).
+Create a Resend account, verify a sending domain (SPF/DKIM DNS records),
+then set in Vercel (Production + Preview, server-only — not NEXT_PUBLIC):
+- `RESEND_API_KEY` — Resend API key
+- `EMAIL_FROM` — verified sender, e.g. `Benaa <no-reply@yourdomain.com>`
+  (until a domain is verified, Resend only allows sending to your own
+  account email from `onboarding@resend.dev`)
+Make sure `NEXT_PUBLIC_APP_URL` is the production URL so email buttons link
+to the right place. Emails sent when configured: team invitations, trial
+ending soon (owners/admins, once per day in the last 7 days), claim status
+changes (owner/admin/project manager/accountant), and low stock
+(owner/admin/procurement officer). Arabic RTL templates; task assignment
+and invite-accepted stay in-app only.

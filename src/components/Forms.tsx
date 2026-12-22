@@ -808,12 +808,13 @@ export function InviteForm({ locale, canInviteOwner }:
   const t = dict[locale]; const router = useRouter();
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [link, setLink] = useState(''); const [copied, setCopied] = useState(false);
+  const [emailSent, setEmailSent] = useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); setBusy(true); setError(''); setLink(''); setCopied(false);
+    e.preventDefault(); setBusy(true); setError(''); setLink(''); setCopied(false); setEmailSent(false);
     const res: any = await createInvite(new FormData(e.currentTarget));
     setBusy(false);
     if (res?.error) setError(res.error);
-    else { setLink(res.inviteLink ?? ''); router.refresh(); }
+    else { setLink(res.inviteLink ?? ''); setEmailSent(!!res.emailSent); router.refresh(); }
   }
   return <form onSubmit={submit} className="mb-6 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
     <div className="sm:col-span-2 text-lg font-bold text-navy">{t.inviteMember}</div>
@@ -825,7 +826,7 @@ export function InviteForm({ locale, canInviteOwner }:
           .map(r => <option key={r} value={r}>{r}</option>)}
       </select></div>
     {link && <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 sm:col-span-2">
-      <p className="mb-2">{t.inviteLinkOnce}</p>
+      <p className="mb-2">{emailSent ? t.inviteEmailSent : t.inviteEmailNotSent}</p>
       <div className="flex flex-wrap items-center gap-2">
         <input readOnly dir="ltr" value={link} className={`${input} min-w-64 flex-1`}
           onFocus={e => e.currentTarget.select()} />

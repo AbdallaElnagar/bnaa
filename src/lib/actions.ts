@@ -8,6 +8,7 @@ import { qtyMilli, percentBp, indexScaled, percentOfCents,
 import { paymobConfigured, createPaymobCheckout } from '@/lib/paymob';
 import { DOCUMENTS_BUCKET, MAX_DOCUMENT_BYTES, isAllowedDocument } from '@/lib/document-files';
 import { notifyUsers, notifyRoles } from '@/lib/notify';
+import { sendInviteEmail } from '@/lib/email';
 
 const opt = (max = 500) => z.string().trim().max(max).optional().transform(v => v || null);
 const optDate = z.string().optional().transform(v => v || null)
@@ -945,9 +946,9 @@ export async function choosePlan(fd: FormData) {
 }
 
 // --- Team invitations & roles (Phase 8) ---
-// Raw invite tokens are never stored: only their sha256 hash goes to the DB,
-// and the raw link is returned once for the inviter to copy (email sending
-// is not connected yet).
+// Raw invite tokens are never stored: only their sha256 hash goes to the DB.
+// The raw link is emailed via Resend when configured and always returned
+// once for the inviter to copy as a manual fallback.
 const ROLE_KEYS = ['owner','admin','project_manager','site_engineer','accountant',
   'procurement_officer','hr_manager','employee','viewer'] as const;
 
@@ -985,8 +986,24 @@ export async function createInvite(fd: FormData) {
   const h = await headers();
   const origin = process.env.NEXT_PUBLIC_APP_URL
     || `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('host')}`;
+  const inviteLink = `${origin.replace(/\/$/, '')}/invite/${token}`;
+  // Best-effort email; the copyable link below stays as manual fallback.
+  let emailSent = false;
+  try {
+    const [{ data: org }, { data: inviter }] = await Promise.all([
+      supabase.from('organizations').select('name').eq('id', orgId).maybeSingle(),
+      supabase.from('user_profiles').select('full_name')
+        .eq('id', user.id).maybeSingle(),
+    ]);
+    const res = await sendInviteEmail({
+      to: parsed.data.email, inviteLink,
+      orgName: org?.name, roleKey: parsed.data.role_key,
+      inviterName: inviter?.full_name,
+    });
+    emailSent = res.sent;
+  } catch { /* email is best-effort */ }
   revalidatePath('/settings/team');
-  return { ok: true, inviteLink: `${origin.replace(/\/$/, '')}/invite/${token}` };
+  return { ok: true, inviteLink, emailSent };
 }
 
 export async function revokeInvite(id: string) {
