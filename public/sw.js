@@ -3,7 +3,7 @@
    responses, or Supabase data. Only immutable static assets and the
    public offline page are cached. Pages are network-first so a shared
    device never serves another user's data from cache. */
-const VERSION = 'benaa-pwa-v2';
+const VERSION = 'benaa-pwa-v3';
 const STATIC_CACHE = `${VERSION}-static`;
 const PRECACHE = [
   '/offline',
@@ -39,7 +39,8 @@ function isStaticAsset(url) {
     || url.pathname.startsWith('/icons/')
     || url.pathname === '/manifest.webmanifest'
     || url.pathname === '/favicon.ico'
-    || url.pathname === '/logo.png';
+    || url.pathname === '/logo.png'
+    || url.pathname === '/hero.webp';
 }
 
 self.addEventListener('fetch', (event) => {

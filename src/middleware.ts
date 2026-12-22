@@ -21,4 +21,4 @@ export async function middleware(request: NextRequest) {
   return response;
 }
 // PWA assets and the public offline page bypass auth middleware entirely.
-export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico|logo.png|manifest.webmanifest|sw.js|icons/|offline).*)'] };
+export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico|logo.png|hero.webp|manifest.webmanifest|sw.js|icons/|offline).*)'] };

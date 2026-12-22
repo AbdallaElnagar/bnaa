@@ -1,3 +1,94 @@
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
 @tailwind base; @tailwind components; @tailwind utilities;
 body { background:#F5F7FA; color:#172033; font-family:'IBM Plex Sans Arabic',Inter,system-ui,sans-serif; }
+
+/* ---------- Landing page motion (decorative only) ---------- */
+/* Slow cinematic zoom on the architectural hero photo. */
+@keyframes landing-kenburns {
+  from { transform: scale(1.02); }
+  to { transform: scale(1.14); }
+}
+.landing-hero-img { animation: landing-kenburns 28s ease-in-out infinite alternate; will-change: transform; }
+
+/* Staggered fade/slide-in for hero copy (runs without JS). */
+@keyframes landing-fade-up {
+  from { opacity: 0; transform: translateY(28px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.landing-fade-up { opacity: 0; animation: landing-fade-up .9s cubic-bezier(.22,.8,.32,1) forwards; }
+
+/* Gentle float for the glass stat cards over the hero. */
+@keyframes landing-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+.landing-float { animation: landing-float 6s ease-in-out infinite; }
+
+/* Blueprint grid that slowly drifts over the hero. */
+.landing-blueprint {
+  background-image:
+    linear-gradient(rgba(147,197,253,.13) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(147,197,253,.13) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 90% 80% at 50% 40%, black 30%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 40%, black 30%, transparent 78%);
+  animation: landing-grid-drift 24s linear infinite;
+}
+@keyframes landing-grid-drift {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 56px 56px, 56px 56px; }
+}
+
+/* Animated crane / blueprint SVG linework. */
+.landing-crane-line {
+  stroke-dasharray: 6 7;
+  animation: landing-dash 3.2s linear infinite;
+}
+@keyframes landing-dash { to { stroke-dashoffset: -52; } }
+.landing-crane-draw {
+  stroke-dasharray: 1200;
+  stroke-dashoffset: 1200;
+  animation: landing-draw 3.4s ease-out .4s forwards;
+}
+@keyframes landing-draw { to { stroke-dashoffset: 0; } }
+.landing-hook { transform-origin: top center; animation: landing-sway 5s ease-in-out infinite; }
+@keyframes landing-sway {
+  0%, 100% { transform: rotate(2.4deg); }
+  50% { transform: rotate(-2.4deg); }
+}
+.landing-pulse-dot { animation: landing-pulse 2s ease-in-out infinite; }
+@keyframes landing-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,.55); }
+  50% { box-shadow: 0 0 0 7px rgba(16,185,129,0); }
+}
+
+/* Scroll reveal (Reveal.tsx adds .landing-revealed). */
+.landing-reveal {
+  opacity: 0;
+  transform: translateY(34px);
+  transition: opacity .85s cubic-bezier(.22,.8,.32,1), transform .85s cubic-bezier(.22,.8,.32,1);
+}
+.landing-reveal.landing-revealed { opacity: 1; transform: translateY(0); }
+
+/* Shine sweep on the primary CTA. */
+.landing-cta { position: relative; overflow: hidden; }
+.landing-cta::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.35) 50%, transparent 70%);
+  transform: translateX(-120%);
+  animation: landing-shine 3.6s ease-in-out infinite;
+}
+@keyframes landing-shine {
+  0%, 55% { transform: translateX(-120%); }
+  85%, 100% { transform: translateX(120%); }
+}
+
+/* Respect users who prefer reduced motion: everything static & visible. */
+@media (prefers-reduced-motion: reduce) {
+  .landing-hero-img, .landing-fade-up, .landing-float, .landing-blueprint,
+  .landing-crane-line, .landing-crane-draw, .landing-hook,
+  .landing-pulse-dot, .landing-cta::after { animation: none !important; }
+  .landing-fade-up, .landing-reveal { opacity: 1 !important; transform: none !important; }
+  .landing-reveal { transition: none !important; }
+  .landing-crane-draw { stroke-dashoffset: 0 !important; }
+}
