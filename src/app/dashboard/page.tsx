@@ -4,8 +4,9 @@ import CreateOrg from '@/components/CreateOrg';
 import { orgData, financeTotals, contractTotals, procurementTotals, peopleTotals, subscriptionData } from '@/lib/data';
 import { formatCents } from '@/lib/money';
 import { dict } from '@/lib/i18n';
+import { ensureTrialEndingNotice } from '@/lib/notify';
 export default async function Dashboard() {
-  const { locale, supabase, org, orgId } = await orgData();
+  const { locale, supabase, user, org, orgId } = await orgData();
   const t = dict[locale];
   if (!orgId) return <Shell locale={locale}><h1 className="mb-6 text-2xl font-bold text-navy">{t.welcome}</h1><CreateOrg locale={locale} /></Shell>;
   const today = new Date().toISOString().slice(0, 10);
@@ -19,6 +20,7 @@ export default async function Dashboard() {
   const proc = await procurementTotals(supabase, orgId);
   const people = await peopleTotals(supabase, orgId);
   const sub = await subscriptionData(supabase, orgId);
+  await ensureTrialEndingNotice(supabase, orgId, user.id, sub.subscription);
   const subPlan = sub.plans.find((p: any) => p.key === sub.subscription?.plan_key);
   const conCards = [
     [t.totalContractValue, con.totalValue],

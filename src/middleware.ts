@@ -1,6 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
-const protectedPrefixes = ['/dashboard','/projects','/tasks','/finance','/contracts','/procurement','/inventory','/documents','/reports','/settings'];
+const protectedPrefixes = ['/dashboard','/projects','/tasks','/finance','/contracts','/procurement','/inventory','/documents','/reports','/settings','/notifications','/clients','/employees'];
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
   const supabase = createServerClient(

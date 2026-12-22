@@ -1,10 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { LayoutDashboard, FolderKanban, CheckSquare, Wallet, FileText, ShoppingCart, Package, FolderOpen, BarChart3, Settings, LogOut, Building2, Users } from 'lucide-react';
+import { LayoutDashboard, FolderKanban, CheckSquare, Wallet, FileText, ShoppingCart, Package, FolderOpen, BarChart3, Settings, LogOut, Building2, Users, Bell } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { dict, type Locale } from '@/lib/i18n';
 import LanguageToggle from './LanguageToggle';
+import NotificationBell from './NotificationBell';
 import type { ReactNode } from 'react';
 export default function Shell({ locale, orgName, children }: { locale: Locale; orgName?: string; children: ReactNode }) {
   const t = dict[locale]; const path = usePathname(); const router = useRouter();
@@ -14,7 +15,8 @@ export default function Shell({ locale, orgName, children }: { locale: Locale; o
     ['/contracts', t.contracts, FileText], ['/procurement', t.procurement, ShoppingCart],
     ['/inventory', t.inventory, Package], ['/clients', t.clients, Building2],
     ['/employees', t.employees, Users], ['/documents', t.documents, FolderOpen],
-    ['/reports', t.reports, BarChart3], ['/settings', t.settings, Settings],
+    ['/reports', t.reports, BarChart3], ['/notifications', t.notifications, Bell],
+    ['/settings', t.settings, Settings],
   ] as const;
   async function logout() { await createClient().auth.signOut(); router.push('/login'); router.refresh(); }
   return (
@@ -38,7 +40,7 @@ export default function Shell({ locale, orgName, children }: { locale: Locale; o
         <header className="flex items-center justify-between border-b border-slate-200 bg-surface px-4 py-3 md:px-6">
           <span className="font-bold text-navy md:hidden">{t.app}</span>
           <span className="hidden text-sm text-muted md:block">{t.tagline}</span>
-          <LanguageToggle locale={locale} />
+          <div className="flex items-center gap-2"><NotificationBell locale={locale} /><LanguageToggle locale={locale} /></div>
         </header>
         <nav className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-surface px-2 py-2 md:hidden">
           {items.map(([href,label]) => <Link key={href} href={href}

@@ -7,6 +7,7 @@ import { qtyMilli, percentBp, indexScaled, percentOfCents,
   priceDifferenceCents, centsToString, milliToString } from '@/lib/decimal';
 import { paymobConfigured, createPaymobCheckout } from '@/lib/paymob';
 import { DOCUMENTS_BUCKET, MAX_DOCUMENT_BYTES, isAllowedDocument } from '@/lib/document-files';
+import { notifyUsers, notifyRoles } from '@/lib/notify';
 
 const opt = (max = 500) => z.string().trim().max(max).optional().transform(v => v || null);
 const optDate = z.string().optional().transform(v => v || null)
@@ -185,12 +186,28 @@ export async function saveTask(fd: FormData) {
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const { id, ...data } = parsed.data;
   if (!id) { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
+  let prevAssignee: string | null = null;
+  if (id) {
+    const { data: prev } = await supabase.from('tasks').select('assignee_member_id')
+      .eq('id', id).eq('organization_id', orgId).maybeSingle();
+    prevAssignee = prev?.assignee_member_id ?? null;
+  }
   if (data.status === 'done') data.progress = 100;
   const q = id
     ? supabase.from('tasks').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('tasks').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
   if (error) return { error: error.message };
+  if (data.assignee_member_id && data.assignee_member_id !== prevAssignee) {
+    const { data: member } = await supabase.from('organization_members')
+      .select('user_id').eq('id', data.assignee_member_id)
+      .eq('organization_id', orgId).eq('status', 'active').maybeSingle();
+    if (member) await notifyUsers(supabase, orgId, [member.user_id], {
+      type: 'task_assigned',
+      title_ar: 'اتسندت لك مهمة جديدة', title_en: 'A task was assigned to you',
+      body_ar: data.title, body_en: data.title, link: '/tasks',
+    }, user.id);
+  }
   revalidatePath('/tasks'); revalidatePath(`/projects/${data.project_id}`); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -417,12 +434,24 @@ export async function saveClaim(fd: FormData) {
   return { ok: true };
 }
 export async function setClaimStatus(id: string, status: string, contractId: string) {
-  const { supabase, orgId } = await orgContext();
+  const { supabase, user, orgId } = await orgContext();
   const s = z.enum(['draft','submitted','approved','paid']).safeParse(status);
   if (!s.success || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const { data: before } = await supabase.from('claims')
+    .select('status, claim_number').eq('id', id).eq('organization_id', orgId).maybeSingle();
   const { error } = await supabase.from('claims').update({ status: s.data })
     .eq('id', id).eq('organization_id', orgId);
   if (error) return { error: error.message };
+  if (before && before.status !== s.data) {
+    const ar: Record<string,string> = { draft:'مسودة', submitted:'مقدم', approved:'معتمد', paid:'مدفوع' };
+    await notifyRoles(supabase, orgId,
+      ['owner','admin','project_manager','accountant'], {
+        type: 'claim_status',
+        title_ar: `حالة المستخلص (${before.claim_number}) بقت: ${ar[s.data]}`,
+        title_en: `Claim (${before.claim_number}) status is now: ${s.data}`,
+        link: `/contracts/${contractId}`,
+      }, user.id);
+  }
   revalidatePath(`/contracts/${contractId}`); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -617,7 +646,7 @@ export async function saveStockMovement(fd: FormData) {
   if (data.movement_type === 'adjustment' && qty === BigInt(0))
     return { error: 'adjustment quantity must not be 0' };
   const { data: item } = await supabase.from('inventory_items')
-    .select('id, quantity_on_hand').eq('id', data.inventory_item_id)
+    .select('id, name, quantity_on_hand, minimum_quantity').eq('id', data.inventory_item_id)
     .eq('organization_id', orgId).is('deleted_at', null).single();
   if (!item) return { error: 'item not found' };
   const delta = data.movement_type === 'out' ? -qty : qty;
@@ -627,6 +656,17 @@ export async function saveStockMovement(fd: FormData) {
   const { error } = await supabase.from('stock_movements')
     .insert({ ...data, organization_id: orgId, created_by: user.id });
   if (error) return { error: error.message };
+  const onHandAfter = qtyMilli(item.quantity_on_hand) + delta;
+  if (delta < BigInt(0) && onHandAfter <= qtyMilli(item.minimum_quantity)) {
+    await notifyRoles(supabase, orgId, ['owner','admin','procurement_officer'], {
+      type: 'low_stock',
+      title_ar: `مخزون منخفض: ${item.name}`,
+      title_en: `Low stock: ${item.name}`,
+      body_ar: `الكمية الحالية ${milliToString(onHandAfter)} والحد الأدنى ${item.minimum_quantity}.`,
+      body_en: `On hand ${milliToString(onHandAfter)}, minimum ${item.minimum_quantity}.`,
+      link: '/inventory',
+    }, user.id);
+  }
   revalidatePath('/inventory'); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -1011,11 +1051,43 @@ export async function removeMember(memberId: string) {
   return { ok: true };
 }
 
+export async function markNotificationRead(id: string) {
+  const { supabase, user } = await requireSession();
+  if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const { error } = await supabase.from('notifications')
+    .update({ is_read: true, read_at: new Date().toISOString() })
+    .eq('id', id).eq('user_id', user.id);
+  if (error) return { error: error.message };
+  revalidatePath('/notifications');
+  return { ok: true };
+}
+
+export async function markAllNotificationsRead() {
+  const { supabase, user } = await requireSession();
+  const { error } = await supabase.from('notifications')
+    .update({ is_read: true, read_at: new Date().toISOString() })
+    .eq('user_id', user.id).eq('is_read', false);
+  if (error) return { error: error.message };
+  revalidatePath('/notifications');
+  return { ok: true };
+}
+
 export async function acceptInvite(token: string) {
-  const { supabase } = await requireSession();
+  const { supabase, user } = await requireSession();
   if (!token || token.length < 20 || token.length > 200) return { error: 'invalid invite' };
   const { data, error } = await supabase.rpc('accept_invite', { invite_token: token });
   if (error) return { error: error.message };
+  const orgId = data as string;
+  const { data: profile } = await supabase.from('user_profiles')
+    .select('full_name, email').eq('id', user.id).maybeSingle();
+  const who = profile?.full_name || profile?.email || user.email || '';
+  await notifyRoles(supabase, orgId, ['owner','admin'], {
+    type: 'invite_accepted',
+    title_ar: 'عضو جديد انضم للفريق', title_en: 'A new member joined the team',
+    body_ar: who ? `${who} قبل الدعوة وانضم للشركة.` : 'تم قبول دعوة وانضم عضو جديد للشركة.',
+    body_en: who ? `${who} accepted the invitation and joined.` : 'An invitation was accepted and a new member joined.',
+    link: '/settings/team',
+  }, user.id);
   revalidatePath('/dashboard'); revalidatePath('/settings/team');
-  return { ok: true, organizationId: data as string };
+  return { ok: true, organizationId: orgId };
 }
