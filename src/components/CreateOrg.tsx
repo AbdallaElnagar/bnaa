@@ -1,15 +1,15 @@
 'use client';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { createOrganization } from '@/lib/actions';
 import { dict, type Locale } from '@/lib/i18n';
 export default function CreateOrg({ locale }: { locale: Locale }) {
   const t = dict[locale]; const router = useRouter();
   const [name, setName] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError('');
-    const { error } = await createClient().rpc('create_organization', { org_name: name });
-    if (error) { setError(error.message); setBusy(false); } else router.refresh();
+    const res: any = await createOrganization(name);
+    if (res?.error) { setError(res.error); setBusy(false); } else router.refresh();
   }
   return <form onSubmit={submit} className="max-w-md rounded-2xl bg-surface p-6 shadow-sm">
     <h2 className="mb-2 text-lg font-bold text-navy">{t.createOrg}</h2>

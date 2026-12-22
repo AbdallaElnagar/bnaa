@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Public placeholders only, so `next build` can prerender without
+      # real Supabase credentials. No secrets are needed in CI.
+      NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+      NEXT_PUBLIC_APP_URL: https://example.com
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Tests run TypeScript directly via node --test (type stripping),
+          # which needs Node 23.6+ / 24.
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit + security regression tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # Audit V-21: surface known CVEs without blocking merges on
+      # findings that need a planned upgrade rather than a hotfix.
+      - name: Dependency audit (non-blocking)
+        continue-on-error: true
+        run: npm audit --audit-level=high

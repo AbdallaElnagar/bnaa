@@ -15,8 +15,31 @@ export type Notice = {
 // Task assignment / invite-accepted stay in-app only.
 const EMAILED_TYPES = new Set(['claim_status', 'low_stock', 'trial_ending']);
 
+// V-06: notification links must be same-site paths. Reject protocol-relative
+// (//evil.example), backslash, absolute-URL and control-char links so a forged
+// notification cannot phish from inside the app. Also cap text lengths.
+export function safeNotificationLink(link?: string | null): string | null {
+  if (!link) return null;
+  const v = String(link).trim();
+  if (v.length > 500 || /[\s\\\u0000-\u001f]/.test(v)) return null;
+  if (v === '/') return v;
+  return /^\/[^/]/.test(v) ? v : null;
+}
+
+function sanitizeNotice(notice: Notice): Notice {
+  return {
+    ...notice,
+    title_ar: String(notice.title_ar ?? '').slice(0, 200),
+    title_en: String(notice.title_en ?? '').slice(0, 200),
+    body_ar: notice.body_ar?.slice(0, 1000),
+    body_en: notice.body_en?.slice(0, 1000),
+    link: safeNotificationLink(notice.link) ?? undefined,
+  };
+}
+
 export async function notifyUsers(supabase: any, orgId: string,
-  userIds: string[], notice: Notice, exceptUserId?: string) {
+  userIds: string[], rawNotice: Notice, exceptUserId?: string) {
+  const notice = sanitizeNotice(rawNotice);
   const targets = [...new Set(userIds)].filter(id => id && id !== exceptUserId);
   if (!targets.length) return;
   // Insert in-app rows. Deduped notices insert one row per user: a unique
@@ -26,16 +49,14 @@ export async function notifyUsers(supabase: any, orgId: string,
   // select policy only exposes the actor's own rows.)
   let inserted: string[] = [];
   try {
-    if (notice.dedup_key) {
-      for (const user_id of targets) {
-        const { error } = await supabase.from('notifications')
-          .insert({ organization_id: orgId, user_id, ...notice });
-        if (!error) inserted.push(user_id);
-      }
-    } else {
-      await supabase.from('notifications').insert(
-        targets.map(user_id => ({ organization_id: orgId, user_id, ...notice })));
-      inserted = targets;
+    for (const user_id of targets) {
+      const { data, error } = await supabase.rpc('create_notification', {
+        p_organization_id: orgId, p_user_id: user_id, p_type: notice.type,
+        p_title_ar: notice.title_ar, p_title_en: notice.title_en,
+        p_body_ar: notice.body_ar ?? null, p_body_en: notice.body_en ?? null,
+        p_link: notice.link ?? null, p_dedup_key: notice.dedup_key ?? null,
+      });
+      if (!error && data) inserted.push(user_id);
     }
   } catch { /* notifications are best-effort */ }
 

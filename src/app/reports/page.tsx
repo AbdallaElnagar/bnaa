@@ -1,6 +1,6 @@
 import Shell from '@/components/Shell';
 import CreateOrg from '@/components/CreateOrg';
-import { orgData } from '@/lib/data';
+import { orgData, fetchAllPages } from '@/lib/data';
 import { formatCents, toCents } from '@/lib/money';
 import { qtyMilli } from '@/lib/decimal';
 import { dict } from '@/lib/i18n';
@@ -10,30 +10,30 @@ export default async function Page() {
   const t = dict[locale];
   if (!orgId) return <Shell locale={locale}><CreateOrg locale={locale} /></Shell>;
   const today = new Date().toISOString().slice(0, 10);
-  const [projectsQ, tasksQ, expensesQ, revenuesQ, claimsQ, inventoryQ, attendanceQ, employeesQ] =
+  // V-20: page through rows (range) instead of one unbounded select that
+  // PostgREST would silently cap at 1000 rows; hard cap + log in data.ts.
+  // SQL aggregation remains the long-term fix (DEPLOY §10).
+  const paged = (table: string, cols: string, extra?: (q: any) => any) =>
+    fetchAllPages(() => {
+      let q = supabase.from(table).select(cols)
+        .eq('organization_id', orgId).is('deleted_at', null)
+        .order('id', { ascending: true });
+      if (extra) q = extra(q);
+      return q;
+    });
+  const [projects, tasks, expenses, revenues, claims, inventory, attendance, employees] =
     await Promise.all([
-      supabase.from('projects').select('id,name,status,budget')
-        .eq('organization_id', orgId).is('deleted_at', null).order('name'),
-      supabase.from('tasks').select('id,project_id,status,progress,due_date')
-        .eq('organization_id', orgId).is('deleted_at', null),
-      supabase.from('expenses').select('amount,expense_date,currency')
-        .eq('organization_id', orgId).eq('currency', 'EGP').is('deleted_at', null),
-      supabase.from('revenues').select('amount,revenue_date,currency')
-        .eq('organization_id', orgId).eq('currency', 'EGP').is('deleted_at', null),
-      supabase.from('claims').select('status,gross_amount,net_amount,retention_amount')
-        .eq('organization_id', orgId).is('deleted_at', null),
-      supabase.from('inventory_items')
-        .select('id,name,sku,unit,quantity_on_hand,minimum_quantity,warehouse')
-        .eq('organization_id', orgId).is('deleted_at', null).order('name'),
-      supabase.from('attendance').select('employee_id,status,check_in,check_out')
-        .eq('organization_id', orgId).eq('attendance_date', today).is('deleted_at', null),
-      supabase.from('employees').select('id,name,status')
-        .eq('organization_id', orgId).is('deleted_at', null),
+      paged('projects', 'id,name,status,budget'),
+      paged('tasks', 'id,project_id,status,progress,due_date'),
+      paged('expenses', 'id,amount,expense_date,currency', q => q.eq('currency', 'EGP')),
+      paged('revenues', 'id,amount,revenue_date,currency', q => q.eq('currency', 'EGP')),
+      paged('claims', 'id,status,gross_amount,net_amount,retention_amount'),
+      paged('inventory_items',
+        'id,name,sku,unit,quantity_on_hand,minimum_quantity,warehouse'),
+      paged('attendance', 'id,employee_id,status,check_in,check_out',
+        q => q.eq('attendance_date', today)),
+      paged('employees', 'id,name,status'),
     ]);
-  const projects = projectsQ.data ?? [], tasks = tasksQ.data ?? [];
-  const expenses = expensesQ.data ?? [], revenues = revenuesQ.data ?? [];
-  const claims = claimsQ.data ?? [], inventory = inventoryQ.data ?? [];
-  const attendance = attendanceQ.data ?? [], employees = employeesQ.data ?? [];
   const employeeName = new Map(employees.map((e: any) => [e.id, e.name]));
 
   const projectRows = projects.map((p: any) => {
@@ -83,6 +83,11 @@ export default async function Page() {
     <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-2xl font-bold text-navy">{t.reports}</h1>
       <div className="flex flex-wrap gap-2">
+        {(['owner','admin'].includes((org as any)?.role_key) && (
+          <a href="/api/export-org"
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-navy hover:bg-slate-50">
+            {t.exportOrgJson}
+          </a>))}
         {([['expenses', t.expenses], ['revenues', t.revenues], ['projects', t.projects]] as const)
           .map(([type, label]) => (
             <a key={type} href={`/reports/export?type=${type}`}

@@ -4,6 +4,7 @@ import CreateOrg from '@/components/CreateOrg';
 import { orgData } from '@/lib/data';
 import { dict } from '@/lib/i18n';
 import { markNotificationRead, markAllNotificationsRead } from '@/lib/actions';
+import { safeNotificationLink } from '@/lib/notify';
 
 export default async function Notifications() {
   const { locale, supabase, user, org, orgId } = await orgData();
@@ -46,8 +47,8 @@ export default async function Notifications() {
                     <p className="mt-1 text-xs text-muted">{fmt(n.created_at)}</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    {n.link && (
-                      <Link href={n.link}
+                    {safeNotificationLink(n.link) && (
+                      <Link href={safeNotificationLink(n.link) as string}
                         className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-navy">
                         {locale === 'ar' ? 'فتح' : 'Open'}</Link>)}
                     {!n.is_read && (

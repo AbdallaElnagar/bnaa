@@ -294,7 +294,7 @@ export function ClaimForm({ locale, contract, items, previous, nextNumber }:
       <input name="claim_number" type="number" min="1" required defaultValue={nextNumber} className={input} /></div>
     <div><label className={label}>{t.status}</label>
       <select name="status" className={input}>
-        {(['draft','submitted','approved','paid'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
+        {(['draft','submitted','approved','paid','rejected'] as const).map(s => <option key={s} value={s}>{t[s as keyof typeof t] ?? s}</option>)}
       </select></div>
     <div><label className={label}>{t.periodStart}</label><input name="period_start" type="date" className={input} /></div>
     <div><label className={label}>{t.periodEnd}</label><input name="period_end" type="date" className={input} /></div>
@@ -334,10 +334,17 @@ export function ClaimForm({ locale, contract, items, previous, nextNumber }:
 export function ClaimStatusSelect({ locale, id, status, contractId }:
   { locale: Locale; id: string; status: string; contractId: string }) {
   const t = dict[locale]; const router = useRouter();
-  return <select value={status} className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
-    onChange={async e => { await setClaimStatus(id, e.target.value, contractId); router.refresh(); }}>
-    {(['draft','submitted','approved','paid'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
-  </select>;
+  const [error, setError] = useState('');
+  return <span className="inline-flex flex-col gap-1">
+    <select value={status} className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
+      onChange={async e => {
+        const res: any = await setClaimStatus(id, e.target.value, contractId);
+        setError(res?.error ?? ''); router.refresh();
+      }}>
+      {(['draft','submitted','approved','paid','rejected'] as const).map(s => <option key={s} value={s}>{t[s as keyof typeof t] ?? s}</option>)}
+    </select>
+    {error && <span className="max-w-56 text-xs text-red-700">{error}</span>}
+  </span>;
 }
 
 export function PriceDifferenceForm({ locale, contractId, claims }:

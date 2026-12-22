@@ -16,12 +16,12 @@ export default function AuthForm({ mode, locale, next }: { mode: 'login' | 'regi
     if (mode === 'register') {
       const { data, error } = await supabase.auth.signUp({ email, password,
         options: { data: { full_name: name }, emailRedirectTo: `${location.origin}/auth/callback` } });
-      if (error) setError(error.message);
+      if (error) setError(t.error);
       else if (!data.session) setInfo(t.checkEmail);
       else router.push(dest);
     } else {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) setError(error.message); else { router.push(dest); router.refresh(); }
+      if (error) setError(locale === 'ar' ? 'بيانات الدخول غير صحيحة.' : 'Invalid login credentials.'); else { router.push(dest); router.refresh(); }
     }
     setBusy(false);
   }

@@ -131,3 +131,47 @@ Run the automated checks before every deploy: `npm test && npm run build`.
   investigating billing or membership disputes; do not edit rows by hand.
 - Secrets: service-role, Paymob, and Resend keys live only in Vercel env
   vars. Rotate them if a team member with access leaves.
+
+## 10. Security remediation 2026-12-22 (app-code workstream)
+Implemented in app code (branch `security-remediation-2026-12-22`); DB-side
+items are tracked separately and are NOT done by this section:
+- Rate limiting (`src/lib/rate-limit.ts`): in-memory fixed-window limits on
+  invite creation (20/h/user+org), plan checkout (10/h), org creation
+  (5/h + max 5 owned orgs/user), invite acceptance (20/h), CSV export
+  (30/h), org JSON export (5/h), Paymob webhook (300/min/IP + 64 KB body
+  cap). LIMITATION: per-instance memory on serverless — move to a shared
+  store (Upstash/Redis) or WAF limits before commercial launch. Direct
+  PostgREST calls (e.g. `create_organization` RPC) bypass app limits until
+  capped in the DB.
+- `NEXT_PUBLIC_APP_URL` is now REQUIRED for invites (no Host fallback).
+  Set it to the production https origin before deploying, or invite
+  creation returns an error.
+- CSP ships as `Content-Security-Policy-Report-Only`; watch browser console
+  / reports, then set `CSP_ENFORCE=1` in Vercel and redeploy to enforce.
+  HSTS is on (1 year, includeSubDomains, no preload).
+- Claim approval: transitions to approved/paid (and changes away from them,
+  and creating a claim directly as approved/paid) require the seeded
+  `claims.approve` permission (owner/admin). There is no `contracts.approve`
+  permission in the schema.
+- Checkout idempotency: re-choosing the same plan/cycle within 30 minutes
+  reuses the pending payment row (fresh Paymob intention, same payment id).
+- Multi-org: memberships are ordered oldest-first and suspended orgs are
+  excluded from the session. There is still no org switcher UI.
+- Errors: DB/provider error messages are logged server-side as structured
+  JSON (`src/lib/logger.ts`) and users see a generic bilingual message.
+  Audit-log inserts for claim status / role change / member removal /
+  payment creation are attempted but currently DENIED by RLS (audit_logs
+  has no client insert policy) — they start recording once the DB
+  workstream adds an audit RPC/policy; until then only the structured
+  server log records these events. Wire a log drain / Sentry for alerting.
+- Pagination: dashboard/report totals page with `range()` up to 20,000 rows
+  per table (cap hits are logged). SQL aggregation is still the long-term
+  fix. Org JSON export (`/api/export-org`, owner/admin, linked from
+  Reports) flags truncated tables; document files themselves are not in
+  the export (metadata only).
+- Subscription cancellation is NOT implemented: the schema has no
+  `cancel_at_period_end` column, no cancel RPC, and client writes to
+  subscriptions are removed (migration 14), so app code cannot cancel
+  safely. The subscription page tells users to contact support. Needs a
+  DB migration (column + owner/admin RPC + expiry job) before a cancel
+  button is added. Do not promise self-service cancellation until then.

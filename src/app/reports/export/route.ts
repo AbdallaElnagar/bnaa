@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { orgData } from '@/lib/data';
+import { checkRateLimit } from '@/lib/rate-limit';
+import { genericError } from '@/lib/logger';
 
 function csvCell(v: unknown): string {
   let s = v == null ? '' : String(v);
@@ -9,8 +11,12 @@ function csvCell(v: unknown): string {
 }
 
 export async function GET(request: Request) {
-  const { supabase, orgId } = await orgData();
+  const { supabase, user, orgId } = await orgData();
   if (!orgId) return NextResponse.json({ error: 'no organization' }, { status: 403 });
+  // V-08: export scraping is rate-limited per user+org.
+  const rl = checkRateLimit(`exportCsv:${orgId}:${user.id}`, 30, 60 * 60 * 1000);
+  if (!rl.ok) return NextResponse.json({ error: 'too many requests' },
+    { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } });
   const type = new URL(request.url).searchParams.get('type');
   const configs: Record<string, { table: string; columns: string[]; order: string }> = {
     expenses: {
@@ -33,7 +39,7 @@ export async function GET(request: Request) {
     .eq('organization_id', orgId).is('deleted_at', null)
     .order(cfg.order, { ascending: type === 'projects' })
     .limit(5000);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: genericError(error, 'csv_export_failed', { orgId }) }, { status: 500 });
   const lines = [cfg.columns.join(',')];
   for (const row of data ?? []) {
     lines.push(cfg.columns.map(c => csvCell((row as any)[c])).join(','));

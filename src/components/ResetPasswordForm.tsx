@@ -26,8 +26,8 @@ export default function ResetPasswordForm({ locale }: { locale: Locale }) {
       redirectTo: `${location.origin}/auth/callback?next=/reset-password`,
     });
     // Always show the same message so account existence is not leaked.
-    if (error) setError(error.message);
-    else setInfo(ar
+    void error;
+    setInfo(ar
       ? 'لو البريد مسجل عندنا، هيوصلك رابط إعادة تعيين كلمة المرور.'
       : 'If that email is registered, a password reset link is on its way.');
     setBusy(false);
@@ -36,7 +36,7 @@ export default function ResetPasswordForm({ locale }: { locale: Locale }) {
   async function setNewPassword(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError(''); setInfo('');
     const { error } = await createClient().auth.updateUser({ password });
-    if (error) setError(error.message);
+    if (error) setError(ar ? 'حدث خطأ، حاول مرة أخرى.' : 'Something went wrong, try again.');
     else { router.push('/dashboard'); router.refresh(); }
     setBusy(false);
   }

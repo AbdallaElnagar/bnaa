@@ -10,15 +10,29 @@ import { DOCUMENTS_BUCKET, MAX_DOCUMENT_BYTES, isAllowedDocument } from '@/lib/d
 import { notifyUsers, notifyRoles } from '@/lib/notify';
 import { computeClaimTotals } from '@/lib/claims';
 import { sendInviteEmail } from '@/lib/email';
+import { checkRateLimit, rateLimitMessage } from '@/lib/rate-limit';
+import { genericError, logInfo, logWarn, auditLog } from '@/lib/logger';
 
 const opt = (max = 500) => z.string().trim().max(max).optional().transform(v => v || null);
+// V-16: optional foreign keys must be real UUIDs (or empty), never arbitrary
+// strings passed to queries/revalidatePath.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v);
+const optUuid = z.string().optional().transform(v => v || null)
+  .refine(v => v === null || UUID_RE.test(v), 'invalid id');
+// V-17: DB/provider errors are logged server-side, never returned verbatim.
+const dbErr = (error: unknown) => ({ error: genericError(error) });
+const NOT_FOUND = 'السجل غير موجود أو ليس لديك صلاحية. (Record not found or not permitted.)';
+// V-16: a targeted update/delete that matched zero rows is a failure, not
+// a silent { ok: true }.
+const noRows = (data: unknown) => !Array.isArray(data) || data.length === 0;
 const optDate = z.string().optional().transform(v => v || null)
   .refine(v => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), 'invalid date');
 const projectSchema = z.object({
   id: z.string().uuid().optional(),
   name: z.string().trim().min(2).max(200),
   code: opt(50), client_name: opt(200),
-  client_id: z.string().optional().transform(v => v || null), location: opt(200),
+  client_id: optUuid, location: opt(200),
   status: z.enum(['planning','active','on_hold','completed','archived']),
   start_date: optDate, end_date: optDate,
   budget: z.string().optional().transform(v => v ? Number(v) : null)
@@ -29,12 +43,12 @@ const projectSchema = z.object({
 const taskSchema = z.object({
   id: z.string().uuid().optional(),
   project_id: z.string().uuid(),
-  phase_id: z.string().optional().transform(v => v || null),
+  phase_id: optUuid,
   title: z.string().trim().min(2).max(300),
   description: opt(2000),
   status: z.enum(['todo','in_progress','done','blocked']),
   priority: z.enum(['low','medium','high','urgent']),
-  assignee_member_id: z.string().optional().transform(v => v || null),
+  assignee_member_id: optUuid,
   due_date: optDate,
   progress: z.coerce.number().int().min(0).max(100).default(0),
 });
@@ -47,6 +61,21 @@ async function orgContext() {
   return { supabase, user, orgId, role };
 }
 function formObj(fd: FormData) { return Object.fromEntries(fd.entries()); }
+
+// V-07: permission check via the same has_permission() the RLS policies use
+// (claims.approve is seeded for owner/admin; contracts.approve does not
+// exist). Falls back to owner/admin role if the RPC is unavailable.
+async function hasPermission(supabase: any, orgId: string, role: string | undefined,
+  perm: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.rpc('has_permission',
+      { org_id: orgId, perm });
+    if (!error && typeof data === 'boolean') return data;
+  } catch { /* fall through to role check */ }
+  return role === 'owner' || role === 'admin';
+}
+const APPROVAL_DENIED = 'اعتماد المستخلص أو تغيير حالته بعد الاعتماد متاح لمن لديه صلاحية الاعتماد (المالك/المدير). '
+  + '(Approving a claim, or changing it after approval, requires the claims.approve permission.)';
 
 // --- Subscription plan limits (enforced server-side) ---
 // Trial/active subscription determines limits from subscription_plans.limits
@@ -148,7 +177,7 @@ export async function saveProject(fd: FormData) {
     const { client_id, ...rest } = data; void client_id;
     ({ error } = await run(rest));
   }
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/projects'); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -156,10 +185,11 @@ export async function saveProject(fd: FormData) {
 export async function archiveProject(id: string) {
   const { supabase, orgId } = await orgContext();
   if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
-  const { error } = await supabase.from('projects')
+  const { data, error } = await supabase.from('projects')
     .update({ status: 'archived', deleted_at: new Date().toISOString() })
-    .eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+    .eq('id', id).eq('organization_id', orgId).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
   revalidatePath('/projects'); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -177,7 +207,7 @@ export async function savePhase(fd: FormData) {
   { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const { error } = await supabase.from('project_phases')
     .insert({ ...parsed.data, organization_id: orgId, created_by: user.id });
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath(`/projects/${parsed.data.project_id}`);
   return { ok: true };
 }
@@ -199,7 +229,7 @@ export async function saveTask(fd: FormData) {
     ? supabase.from('tasks').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('tasks').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   if (data.assignee_member_id && data.assignee_member_id !== prevAssignee) {
     const { data: member } = await supabase.from('organization_members')
       .select('user_id').eq('id', data.assignee_member_id)
@@ -220,9 +250,10 @@ export async function setTaskStatus(id: string, status: string) {
   if (!s.success || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
   const patch: any = { status: s.data };
   if (s.data === 'done') patch.progress = 100;
-  const { error } = await supabase.from('tasks').update(patch)
-    .eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  const { data, error } = await supabase.from('tasks').update(patch)
+    .eq('id', id).eq('organization_id', orgId).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
   revalidatePath('/tasks'); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -233,8 +264,8 @@ const amountSchema = z.string().trim()
   .refine(v => Number(v) > 0, 'amount must be > 0');
 const financeBase = {
   id: z.string().uuid().optional(),
-  project_id: z.string().optional().transform(v => v || null),
-  category_id: z.string().optional().transform(v => v || null),
+  project_id: optUuid,
+  category_id: optUuid,
   amount: amountSchema,
   currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/).default('EGP'),
   description: opt(2000),
@@ -256,7 +287,7 @@ async function saveFinance(table: 'expenses' | 'revenues', fd: FormData) {
     ? supabase.from(table).update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from(table).insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/finance'); revalidatePath('/dashboard');
   if (data.project_id) revalidatePath(`/projects/${data.project_id}`);
   return { ok: true };
@@ -268,10 +299,11 @@ export async function archiveFinance(table: string, id: string) {
   const { supabase, orgId } = await orgContext();
   if (!['expenses','revenues','financial_categories'].includes(table)
     || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
-  const { error } = await supabase.from(table)
+  const { data, error } = await supabase.from(table)
     .update({ deleted_at: new Date().toISOString() })
-    .eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+    .eq('id', id).eq('organization_id', orgId).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
   revalidatePath('/finance'); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -287,7 +319,7 @@ export async function saveCategory(fd: FormData) {
   { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const { error } = await supabase.from('financial_categories')
     .insert({ ...parsed.data, organization_id: orgId, created_by: user.id });
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/finance');
   return { ok: true };
 }
@@ -301,7 +333,7 @@ const indexStr = z.string().trim().regex(/^\d+(\.\d{1,4})?$/, 'invalid index')
   .refine(v => Number(v) > 0, 'index must be > 0');
 const contractSchema = z.object({
   id: z.string().uuid().optional(),
-  project_id: z.string().optional().transform(v => v || null),
+  project_id: optUuid,
   client_name: opt(200), contract_number: opt(100),
   title: z.string().trim().min(2).max(300),
   value: moneyStr, retention_percent: percentStr, advance_percent: percentStr,
@@ -320,7 +352,7 @@ export async function saveContract(fd: FormData) {
     ? supabase.from('contracts').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('contracts').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/contracts'); revalidatePath('/dashboard');
   if (id) revalidatePath(`/contracts/${id}`);
   return { ok: true };
@@ -328,12 +360,14 @@ export async function saveContract(fd: FormData) {
 export async function archiveContract(table: string, id: string, contractId?: string) {
   const { supabase, orgId } = await orgContext();
   if (!['contracts','contract_items','claims','price_differences'].includes(table)
-    || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+    || !isUuid(id) || (contractId !== undefined && !isUuid(contractId)))
+    return { error: 'invalid' };
   const patch: any = { deleted_at: new Date().toISOString() };
   if (table === 'contracts') patch.status = 'archived';
-  const { error } = await supabase.from(table).update(patch)
-    .eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  const { data, error } = await supabase.from(table).update(patch)
+    .eq('id', id).eq('organization_id', orgId).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
   revalidatePath('/contracts'); revalidatePath('/dashboard');
   if (contractId) revalidatePath(`/contracts/${contractId}`);
   return { ok: true };
@@ -354,7 +388,7 @@ export async function saveContractItem(fd: FormData) {
     ? supabase.from('contract_items').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('contract_items').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath(`/contracts/${data.contract_id}`); revalidatePath('/contracts');
   return { ok: true };
 }
@@ -386,18 +420,19 @@ async function recomputeClaim(supabase: any, orgId: string, claimId: string) {
 }
 
 export async function saveClaim(fd: FormData) {
-  const { supabase, user, orgId } = await orgContext();
+  const { supabase, user, orgId, role } = await orgContext();
   const schema = z.object({
     contract_id: z.string().uuid(),
     claim_number: z.coerce.number().int().positive(),
     period_start: optDate, period_end: optDate,
-    status: z.enum(['draft','submitted','approved','paid']).default('draft'),
+    status: z.literal('draft').default('draft'),
     deductions: moneyStr, notes: opt(2000),
   }).refine(d => !d.period_start || !d.period_end || d.period_end >= d.period_start,
     { message: 'period end before start' });
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const data = parsed.data;
+  // V-01/V-07: claims are born draft only (zod literal + DB guard).
   { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   const { data: contract } = await supabase.from('contracts').select('id')
     .eq('id', data.contract_id).eq('organization_id', orgId).is('deleted_at', null).single();
@@ -427,28 +462,45 @@ export async function saveClaim(fd: FormData) {
   const { data: claim, error } = await supabase.from('claims')
     .insert({ ...data, organization_id: orgId, created_by: user.id })
     .select('id').single();
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   const { error: itemsError } = await supabase.from('claim_items')
     .insert(lines.map(l => ({ ...l, organization_id: orgId, claim_id: claim.id })));
   if (itemsError) {
     await supabase.from('claims').update({ deleted_at: new Date().toISOString() }).eq('id', claim.id);
-    return { error: itemsError.message };
+    return dbErr(itemsError);
   }
   await recomputeClaim(supabase, orgId, claim.id);
   revalidatePath(`/contracts/${data.contract_id}`); revalidatePath('/contracts'); revalidatePath('/dashboard');
   return { ok: true };
 }
 export async function setClaimStatus(id: string, status: string, contractId: string) {
-  const { supabase, user, orgId } = await orgContext();
-  const s = z.enum(['draft','submitted','approved','paid']).safeParse(status);
-  if (!s.success || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const { supabase, user, orgId, role } = await orgContext();
+  const s = z.enum(['draft','submitted','approved','paid','rejected']).safeParse(status);
+  if (!s.success || !isUuid(id) || !isUuid(contractId)) return { error: 'invalid' };
   const { data: before } = await supabase.from('claims')
-    .select('status, claim_number').eq('id', id).eq('organization_id', orgId).maybeSingle();
-  const { error } = await supabase.from('claims').update({ status: s.data })
-    .eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
-  if (before && before.status !== s.data) {
-    const ar: Record<string,string> = { draft:'مسودة', submitted:'مقدم', approved:'معتمد', paid:'مدفوع' };
+    .select('status, claim_number').eq('id', id).eq('organization_id', orgId)
+    .is('deleted_at', null).maybeSingle();
+  if (!before) return { error: NOT_FOUND };
+  // V-07: transitions into approved/paid, and any change away from an
+  // approved/paid state, require claims.approve (owner/admin by seed).
+  const approvalTransition = s.data === 'approved' || s.data === 'paid'
+    || before.status === 'approved' || before.status === 'paid';
+  if (approvalTransition && before.status !== s.data
+      && !(await hasPermission(supabase, orgId, role, 'claims.approve'))) {
+    logWarn('claim_approval_denied', { orgId, from: before.status, to: s.data });
+    return { error: APPROVAL_DENIED };
+  }
+  const { data, error } = await supabase.from('claims').update({ status: s.data })
+    .eq('id', id).eq('organization_id', orgId).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
+  if (before.status !== s.data) {
+    logInfo('claim_status_changed',
+      { orgId, claimId: id, from: before.status, to: s.data });
+    await auditLog(supabase, { organizationId: orgId, actorId: user.id,
+      action: 'claim.status_changed', targetTable: 'claims', targetId: id,
+      metadata: { from: before.status, to: s.data } });
+    const ar: Record<string,string> = { draft:'مسودة', submitted:'مقدم', approved:'معتمد', paid:'مدفوع', rejected:'مرفوض' };
     await notifyRoles(supabase, orgId,
       ['owner','admin','project_manager','accountant'], {
         type: 'claim_status',
@@ -463,8 +515,8 @@ export async function setClaimStatus(id: string, status: string, contractId: str
 export async function savePriceDifference(fd: FormData) {
   const { supabase, user, orgId } = await orgContext();
   const schema = z.object({
-    contract_id: z.string().optional().transform(v => v || null),
-    claim_id: z.string().optional().transform(v => v || null),
+    contract_id: optUuid,
+    claim_id: optUuid,
     item_description: z.string().trim().min(2).max(500),
     quantity: qtyStr.refine(v => Number(v) > 0, 'quantity must be > 0'),
     unit_price: moneyStr,
@@ -483,7 +535,7 @@ export async function savePriceDifference(fd: FormData) {
   void amount;
   const { error } = await supabase.from('price_differences')
     .insert({ ...data, organization_id: orgId, created_by: user.id });
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   if (data.claim_id) await recomputeClaim(supabase, orgId, data.claim_id);
   if (data.contract_id) revalidatePath(`/contracts/${data.contract_id}`);
   revalidatePath('/contracts'); revalidatePath('/dashboard');
@@ -510,7 +562,7 @@ export async function saveSupplier(fd: FormData) {
     ? supabase.from('suppliers').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('suppliers').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/procurement');
   return { ok: true };
 }
@@ -528,7 +580,7 @@ export async function savePurchaseOrder(fd: FormData) {
   const { supabase, user, orgId } = await orgContext();
   const schema = z.object({
     id: z.string().uuid().optional(),
-    project_id: z.string().optional().transform(v => v || null),
+    project_id: optUuid,
     supplier_id: z.string().uuid(),
     po_number: opt(100),
     status: z.enum(['draft','approved','received','cancelled']).default('draft'),
@@ -544,7 +596,7 @@ export async function savePurchaseOrder(fd: FormData) {
     ? supabase.from('purchase_orders').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('purchase_orders').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/procurement'); revalidatePath('/dashboard');
   if (id) revalidatePath(`/procurement/${id}`);
   return { ok: true };
@@ -553,9 +605,10 @@ export async function setPOStatus(id: string, status: string) {
   const { supabase, orgId } = await orgContext();
   const s = z.enum(['draft','approved','received','cancelled']).safeParse(status);
   if (!s.success || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
-  const { error } = await supabase.from('purchase_orders').update({ status: s.data })
-    .eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+  const { data, error } = await supabase.from('purchase_orders').update({ status: s.data })
+    .eq('id', id).eq('organization_id', orgId).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
   revalidatePath('/procurement'); revalidatePath(`/procurement/${id}`); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -576,7 +629,7 @@ export async function savePOItem(fd: FormData) {
     ? supabase.from('purchase_order_items').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('purchase_order_items').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   await recomputePO(supabase, orgId, data.purchase_order_id);
   revalidatePath(`/procurement/${data.purchase_order_id}`); revalidatePath('/procurement');
   return { ok: true };
@@ -584,11 +637,12 @@ export async function savePOItem(fd: FormData) {
 export async function archiveProcurement(table: string, id: string, poId?: string) {
   const { supabase, orgId } = await orgContext();
   if (!['suppliers','purchase_orders','purchase_order_items','inventory_items'].includes(table)
-    || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
-  const { error } = await supabase.from(table)
+    || !isUuid(id) || (poId !== undefined && !isUuid(poId))) return { error: 'invalid' };
+  const { data, error } = await supabase.from(table)
     .update({ deleted_at: new Date().toISOString() })
-    .eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+    .eq('id', id).eq('organization_id', orgId).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
   if (table === 'purchase_order_items' && poId) await recomputePO(supabase, orgId, poId);
   revalidatePath('/procurement'); revalidatePath('/inventory'); revalidatePath('/dashboard');
   if (poId) revalidatePath(`/procurement/${poId}`);
@@ -614,18 +668,18 @@ export async function saveInventoryItem(fd: FormData) {
     // quantity_on_hand is ledger-driven; never edited directly.
     const { error } = await supabase.from('inventory_items').update(data)
       .eq('id', id).eq('organization_id', orgId);
-    if (error) return { error: error.message };
+    if (error) return dbErr(error);
   } else {
     const { data: item, error } = await supabase.from('inventory_items')
       .insert({ ...data, organization_id: orgId, created_by: user.id })
       .select('id').single();
-    if (error) return { error: error.message };
+    if (error) return dbErr(error);
     if (opening_quantity && qtyMilli(opening_quantity) > BigInt(0)) {
       const { error: mErr } = await supabase.from('stock_movements').insert({
         organization_id: orgId, inventory_item_id: item.id, movement_type: 'in',
         quantity: opening_quantity, reason: 'opening balance', created_by: user.id,
       });
-      if (mErr) return { error: mErr.message };
+      if (mErr) return dbErr(mErr);
     }
   }
   revalidatePath('/inventory'); revalidatePath('/dashboard');
@@ -636,7 +690,7 @@ export async function saveStockMovement(fd: FormData) {
   const { supabase, user, orgId } = await orgContext();
   const schema = z.object({
     inventory_item_id: z.string().uuid(),
-    project_id: z.string().optional().transform(v => v || null),
+    project_id: optUuid,
     movement_type: z.enum(['in','out','adjustment']),
     quantity: signedQtyStr,
     reason: opt(500), movement_date: optDate,
@@ -660,7 +714,7 @@ export async function saveStockMovement(fd: FormData) {
   if (!data.movement_date) data.movement_date = new Date().toISOString().slice(0, 10);
   const { error } = await supabase.from('stock_movements')
     .insert({ ...data, organization_id: orgId, created_by: user.id });
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   const onHandAfter = qtyMilli(item.quantity_on_hand) + delta;
   if (delta < BigInt(0) && onHandAfter <= qtyMilli(item.minimum_quantity)) {
     await notifyRoles(supabase, orgId, ['owner','admin','procurement_officer'], {
@@ -698,7 +752,7 @@ export async function saveClient(fd: FormData) {
     ? supabase.from('clients').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('clients').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/clients'); revalidatePath('/dashboard'); revalidatePath('/projects');
   return { ok: true };
 }
@@ -721,7 +775,7 @@ export async function saveEmployee(fd: FormData) {
     ? supabase.from('employees').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('employees').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/employees'); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -751,7 +805,7 @@ export async function markAttendance(fd: FormData) {
     ? supabase.from('attendance').update(data).eq('id', existing.id).eq('organization_id', orgId)
     : supabase.from('attendance').insert({ ...data, organization_id: orgId, created_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/employees'); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -760,8 +814,8 @@ export async function saveDocument(fd: FormData) {
   const { supabase, user, orgId } = await orgContext();
   const schema = z.object({
     id: z.string().uuid().optional(),
-    project_id: z.string().optional().transform(v => v || null),
-    client_id: z.string().optional().transform(v => v || null),
+    project_id: optUuid,
+    client_id: optUuid,
     title: z.string().trim().min(2).max(300),
     category: z.enum(['contract','drawing','permit','invoice','report','correspondence','other'])
       .default('other'),
@@ -807,7 +861,7 @@ export async function saveDocument(fd: FormData) {
     : supabase.from('documents').insert({ ...data, organization_id: orgId,
         created_by: user.id, uploaded_by: user.id });
   const { error } = await q;
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/documents'); revalidatePath('/dashboard');
   return { ok: true };
 }
@@ -834,7 +888,7 @@ export async function getDocumentDownloadUrl(id: string) {
     const { data, error } = await supabase.storage.from(DOCUMENTS_BUCKET)
       .createSignedUrl(doc.storage_path, 3600,
         doc.file_name ? { download: doc.file_name } : undefined);
-    if (error) return { error: error.message };
+    if (error) return dbErr(error);
     return { ok: true, url: data.signedUrl };
   }
   if (doc.file_url) return { ok: true, url: doc.file_url };
@@ -849,7 +903,7 @@ export async function removeDocumentFile(storagePath: string) {
       || storagePath.slice(orgId.length + 1).includes('/'))
     return { error: 'invalid storage path' };
   const { error } = await supabase.storage.from(DOCUMENTS_BUCKET).remove([storagePath]);
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   return { ok: true };
 }
 
@@ -860,15 +914,16 @@ export async function archiveDocument(id: string) {
   if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
   const doc = await documentRow(supabase, orgId, id);
   if (!doc) return { error: 'document not found' };
-  const { error } = await supabase.from('documents')
+  const { data, error } = await supabase.from('documents')
     .update({ deleted_at: new Date().toISOString() })
-    .eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+    .eq('id', id).eq('organization_id', orgId).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
   let warning: string | undefined;
   if (doc.storage_path) {
     const { error: rmError } = await supabase.storage
       .from(DOCUMENTS_BUCKET).remove([doc.storage_path]);
-    if (rmError) warning = rmError.message;
+    if (rmError) { genericError(rmError, 'document_file_remove_failed'); warning = 'تعذر حذف الملف المرفوع. (Uploaded file could not be removed.)'; }
   }
   revalidatePath('/documents'); revalidatePath('/dashboard');
   return { ok: true, warning };
@@ -878,13 +933,24 @@ export async function archivePeople(table: string, id: string) {
   const { supabase, orgId } = await orgContext();
   if (!['clients','employees','documents','attendance'].includes(table)
     || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
-  const { error } = await supabase.from(table)
+  const { data, error } = await supabase.from(table)
     .update({ deleted_at: new Date().toISOString() })
-    .eq('id', id).eq('organization_id', orgId);
-  if (error) return { error: error.message };
+    .eq('id', id).eq('organization_id', orgId).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
   revalidatePath('/clients'); revalidatePath('/employees');
   revalidatePath('/documents'); revalidatePath('/dashboard');
   return { ok: true };
+}
+
+export async function cancelSubscription() {
+  const { supabase, user, orgId, role } = await orgContext();
+  if (role !== 'owner' && role !== 'admin') return { error: 'owner/admin only' };
+  const { data, error } = await supabase.rpc('cancel_subscription', { p_organization_id: orgId });
+  if (error) return dbErr(error);
+  await auditLog(supabase, { organizationId: orgId, actorId: user.id, action: 'subscription_cancelled', metadata: { result: data } });
+  revalidatePath('/settings/subscription'); revalidatePath('/dashboard');
+  return { ok: true, result: data };
 }
 
 // --- Subscriptions (Phase 7 + Paymob) ---
@@ -895,6 +961,9 @@ export async function archivePeople(table: string, id: string) {
 export async function choosePlan(fd: FormData) {
   const { supabase, user, orgId, role } = await orgContext();
   if (role !== 'owner' && role !== 'admin') return { error: 'owner/admin only' };
+  // V-08: checkout creation is rate-limited per user+org.
+  const rl = checkRateLimit(`choosePlan:${orgId}:${user.id}`, 10, 60 * 60 * 1000);
+  if (!rl.ok) return { error: rateLimitMessage(rl.retryAfterSec) };
   const schema = z.object({
     plan_key: z.enum(['starter','professional','business']),
     billing_cycle: z.enum(['monthly','annual']),
@@ -907,40 +976,75 @@ export async function choosePlan(fd: FormData) {
     .eq('key', plan_key).single();
   if (!plan || !plan.is_active) return { error: 'plan not found' };
   const connected = paymobConfigured();
-  // Amount and trial creation are server-side in the RPC (migration 14):
-  // clients have no insert/update policy on payments/subscriptions, so a
-  // tampered request cannot set its own price or extend its own trial.
-  const { data: created, error: payError } = await supabase
-    .rpc('create_subscription_payment', {
-      p_organization_id: orgId, p_plan_key: plan_key,
-      p_billing_cycle: billing_cycle,
-      p_provider: connected ? 'paymob' : 'not_connected',
-    }).single();
-  if (payError || !created) return { error: payError?.message ?? 'payment failed' };
-  const payment = { id: (created as any).payment_id as string };
-  const amount = (created as any).amount;
+  // V-10 checkout idempotency: reuse a recent pending payment for the same
+  // org+plan+cycle instead of stacking a new payable row on every click /
+  // double-submit. A fresh Paymob intention is still created for the SAME
+  // payment id (special_reference), and webhook settlement is idempotent
+  // per payment, so paying twice cannot extend the subscription twice.
+  const since = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+  const { data: existing } = await supabase.from('subscription_payments')
+    .select('id, amount, currency, provider, created_at')
+    .eq('organization_id', orgId).eq('plan_key', plan_key)
+    .eq('billing_cycle', billing_cycle).eq('status', 'pending')
+    .gte('created_at', since)
+    .order('created_at', { ascending: false }).limit(1).maybeSingle();
+  let paymentId: string;
+  let amount: string | number | null | undefined;
+  let reused = false;
+  if (existing && isUuid(existing.id)) {
+    paymentId = existing.id; amount = existing.amount; reused = true;
+    logInfo('payment_checkout_reused', { orgId, paymentId, plan_key, billing_cycle });
+  } else {
+    // Amount and trial creation are server-side in the RPC (migration 14):
+    // clients have no insert/update policy on payments/subscriptions, so a
+    // tampered request cannot set its own price or extend its own trial.
+    const { data: created, error: payError } = await supabase
+      .rpc('create_subscription_payment', {
+        p_organization_id: orgId, p_plan_key: plan_key,
+        p_billing_cycle: billing_cycle,
+        p_provider: connected ? 'paymob' : 'not_connected',
+      }).single();
+    if (payError || !created) return dbErr(payError ?? new Error('payment failed'));
+    paymentId = (created as any).payment_id as string;
+    amount = (created as any).amount;
+    logInfo('payment_created', { orgId, paymentId, plan_key, billing_cycle, connected });
+    await auditLog(supabase, { organizationId: orgId, actorId: user.id,
+      action: 'subscription.payment_created',
+      targetTable: 'subscription_payments', targetId: paymentId,
+      metadata: { plan_key, billing_cycle } });
+  }
   revalidatePath('/settings/subscription'); revalidatePath('/settings');
   revalidatePath('/dashboard');
-  if (!connected) return { ok: true, pending: true, notConnected: true };
+  if (!connected) return { ok: true, pending: true, notConnected: true, reused };
   try {
     const { data: profile } = await supabase.from('user_profiles')
       .select('full_name').eq('id', user.id).maybeSingle();
     const checkout = await createPaymobCheckout({
       amountCents: Number(toCents(amount)), currency: plan.currency ?? 'EGP',
-      paymentId: payment.id, planKey: plan_key, billingCycle: billing_cycle,
+      paymentId, planKey: plan_key, billingCycle: billing_cycle,
       email: user.email ?? '', name: (profile as any)?.full_name,
     });
     // Best-effort correlation ids (needs migration 11 for provider_order_id;
     // webhook can still match by special_reference = payment id).
     await supabase.rpc('set_payment_provider_ref', {
-      p_payment_id: payment.id, p_provider_ref: checkout.intentionId,
+      p_payment_id: paymentId, p_provider_ref: checkout.intentionId,
       p_provider_order_id: checkout.orderId,
     });
-    return { ok: true, pending: true, checkoutUrl: checkout.checkoutUrl };
-  } catch {
-    return { ok: true, pending: true, gatewayError: true };
+    return { ok: true, pending: true, checkoutUrl: checkout.checkoutUrl, reused };
+  } catch (err) {
+    genericError(err, 'paymob_checkout_failed', { orgId, paymentId });
+    return { ok: true, pending: true, gatewayError: true, reused };
   }
 }
+
+// V-23: subscription cancellation is NOT implemented in app code because the
+// schema cannot support it yet: organization_subscriptions has no
+// cancel_at_period_end column and migration 14 removed all client write
+// policies, and no cancel RPC exists. Cancelling by directly setting
+// status='cancelled' would cut access immediately (no period-end grace) and
+// is not even permitted by RLS. Needs a DB migration (cancel_at_period_end +
+// owner/admin RPC) first — see DEPLOY.md §10. The subscription page shows a
+// note instead of a fake cancel button.
 
 // --- Team invitations & roles (Phase 8) ---
 // Raw invite tokens are never stored: only their sha256 hash goes to the DB.
@@ -959,6 +1063,17 @@ async function teamContext() {
 export async function createInvite(fd: FormData) {
   const { supabase, user, orgId, role, error } = await teamContext();
   if (error) return { error };
+  // V-08: invite creation (and its email) is rate-limited per user+org.
+  const rl = checkRateLimit(`createInvite:${orgId}:${user.id}`, 20, 60 * 60 * 1000);
+  if (!rl.ok) return { error: rateLimitMessage(rl.retryAfterSec) };
+  // V-18: invite links must use the configured app URL. No Host-header
+  // fallback — a poisoned Host must never end up in an emailed invite link.
+  const appOrigin = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/$/, '');
+  if (!/^https?:\/\/[^/\s]+$/.test(appOrigin)) {
+    logWarn('invite_app_url_missing', { orgId });
+    return { error: 'رابط التطبيق غير مهيأ (NEXT_PUBLIC_APP_URL)، تواصل مع إدارة المنصة. '
+      + '(App URL is not configured — NEXT_PUBLIC_APP_URL is required for invites.)' };
+  }
   const schema = z.object({
     email: z.string().trim().toLowerCase().email().max(200),
     role_key: z.enum(ROLE_KEYS),
@@ -970,7 +1085,6 @@ export async function createInvite(fd: FormData) {
   { const e = await checkCreate(supabase, orgId, { invite: true });
     if (e) return { error: e }; }
   const { randomBytes, createHash } = await import('node:crypto');
-  const { headers } = await import('next/headers');
   const token = randomBytes(32).toString('base64url');
   const tokenHash = createHash('sha256').update(token).digest('hex');
   const { error: dbError } = await supabase.from('organization_invites').insert({
@@ -979,11 +1093,9 @@ export async function createInvite(fd: FormData) {
     invited_by: user.id,
     expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
   });
-  if (dbError) return { error: dbError.message };
-  const h = await headers();
-  const origin = process.env.NEXT_PUBLIC_APP_URL
-    || `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('host')}`;
-  const inviteLink = `${origin.replace(/\/$/, '')}/invite/${token}`;
+  if (dbError) return dbErr(dbError);
+  const inviteLink = `${appOrigin}/invite/${token}`;
+  logInfo('invite_created', { orgId, role_key: parsed.data.role_key });
   // Best-effort email; the copyable link below stays as manual fallback.
   let emailSent = false;
   try {
@@ -1007,10 +1119,11 @@ export async function revokeInvite(id: string) {
   const { supabase, orgId, error } = await teamContext();
   if (error) return { error };
   if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
-  const { error: dbError } = await supabase.from('organization_invites')
+  const { data, error: dbError } = await supabase.from('organization_invites')
     .update({ status: 'revoked' })
-    .eq('id', id).eq('organization_id', orgId).eq('status', 'pending');
-  if (dbError) return { error: dbError.message };
+    .eq('id', id).eq('organization_id', orgId).eq('status', 'pending').select('id');
+  if (dbError) return dbErr(dbError);
+  if (noRows(data)) return { error: NOT_FOUND };
   revalidatePath('/settings/team');
   return { ok: true };
 }
@@ -1032,7 +1145,7 @@ export async function changeMemberRole(memberId: string, roleKey: string) {
   const parsed = z.enum(ROLE_KEYS).safeParse(roleKey);
   if (!parsed.success || !z.string().uuid().safeParse(memberId).success)
     return { error: 'invalid' };
-  const { supabase, orgId, role, target, ownerCount, error } = await memberGuard(memberId);
+  const { supabase, user, orgId, role, target, ownerCount, error } = await memberGuard(memberId);
   if (error || !target) return { error: error ?? 'member not found' };
   if (target.role_key === 'owner' && role !== 'owner')
     return { error: 'only an owner can change an owner role' };
@@ -1040,10 +1153,16 @@ export async function changeMemberRole(memberId: string, roleKey: string) {
     return { error: 'only an owner can grant owner role' };
   if (target.role_key === 'owner' && parsed.data !== 'owner' && ownerCount <= 1)
     return { error: 'cannot demote the last owner' };
-  const { error: dbError } = await supabase.from('organization_members')
+  const { data, error: dbError } = await supabase.from('organization_members')
     .update({ role_key: parsed.data })
-    .eq('id', memberId).eq('organization_id', orgId);
-  if (dbError) return { error: dbError.message };
+    .eq('id', memberId).eq('organization_id', orgId).select('id');
+  if (dbError) return dbErr(dbError);
+  if (noRows(data)) return { error: NOT_FOUND };
+  logInfo('member_role_changed',
+    { orgId, memberId, from: target.role_key, to: parsed.data });
+  await auditLog(supabase, { organizationId: orgId, actorId: user.id,
+    action: 'member.role_changed', targetTable: 'organization_members',
+    targetId: memberId, metadata: { from: target.role_key, to: parsed.data } });
   revalidatePath('/settings/team');
   return { ok: true };
 }
@@ -1058,9 +1177,14 @@ export async function removeMember(memberId: string) {
     return { error: 'only an owner can remove an owner' };
   if (target.role_key === 'owner' && ownerCount <= 1)
     return { error: 'cannot remove the last owner' };
-  const { error: dbError } = await supabase.from('organization_members')
-    .delete().eq('id', memberId).eq('organization_id', orgId);
-  if (dbError) return { error: dbError.message };
+  const { data, error: dbError } = await supabase.from('organization_members')
+    .delete().eq('id', memberId).eq('organization_id', orgId).select('id');
+  if (dbError) return dbErr(dbError);
+  if (noRows(data)) return { error: NOT_FOUND };
+  logInfo('member_removed', { orgId, memberId, role_key: target.role_key });
+  await auditLog(supabase, { organizationId: orgId, actorId: user.id,
+    action: 'member.removed', targetTable: 'organization_members',
+    targetId: memberId, metadata: { role_key: target.role_key } });
   revalidatePath('/settings/team');
   return { ok: true };
 }
@@ -1068,10 +1192,11 @@ export async function removeMember(memberId: string) {
 export async function markNotificationRead(id: string) {
   const { supabase, user } = await requireSession();
   if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
-  const { error } = await supabase.from('notifications')
+  const { data, error } = await supabase.from('notifications')
     .update({ is_read: true, read_at: new Date().toISOString() })
-    .eq('id', id).eq('user_id', user.id);
-  if (error) return { error: error.message };
+    .eq('id', id).eq('user_id', user.id).select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
   revalidatePath('/notifications');
   return { ok: true };
 }
@@ -1081,16 +1206,18 @@ export async function markAllNotificationsRead() {
   const { error } = await supabase.from('notifications')
     .update({ is_read: true, read_at: new Date().toISOString() })
     .eq('user_id', user.id).eq('is_read', false);
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   revalidatePath('/notifications');
   return { ok: true };
 }
 
 export async function acceptInvite(token: string) {
   const { supabase, user } = await requireSession();
+  const rl = checkRateLimit(`acceptInvite:${user.id}`, 20, 60 * 60 * 1000);
+  if (!rl.ok) return { error: rateLimitMessage(rl.retryAfterSec) };
   if (!token || token.length < 20 || token.length > 200) return { error: 'invalid invite' };
   const { data, error } = await supabase.rpc('accept_invite', { invite_token: token });
-  if (error) return { error: error.message };
+  if (error) return dbErr(error);
   const orgId = data as string;
   const { data: profile } = await supabase.from('user_profiles')
     .select('full_name, email').eq('id', user.id).maybeSingle();
@@ -1104,4 +1231,32 @@ export async function acceptInvite(token: string) {
   }, user.id);
   revalidatePath('/dashboard'); revalidatePath('/settings/team');
   return { ok: true, organizationId: orgId };
+}
+
+// --- Organization creation (V-08) ---
+// Previously the browser called create_organization RPC directly: unlimited
+// orgs = unlimited free trials. Now creation goes through this action with a
+// per-user rate limit and an owned-org cap. NOTE: a direct PostgREST call to
+// the RPC still bypasses this until the DB workstream caps it in the RPC.
+const MAX_OWNED_ORGS = 5;
+export async function createOrganization(name: string) {
+  const { supabase, user } = await requireSession();
+  const rl = checkRateLimit(`createOrg:${user.id}`, 5, 60 * 60 * 1000);
+  if (!rl.ok) return { error: rateLimitMessage(rl.retryAfterSec) };
+  const parsed = z.string().trim().min(2).max(200).safeParse(name);
+  if (!parsed.success) return { error: 'invalid' };
+  const { count } = await supabase.from('organization_members')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', user.id).eq('role_key', 'owner').eq('status', 'active');
+  if ((count ?? 0) >= MAX_OWNED_ORGS) {
+    logWarn('org_creation_cap_hit', { userId: user.id, owned: count });
+    return { error: `وصلت للحد الأقصى لعدد الشركات اللي تقدر تنشئها (${MAX_OWNED_ORGS}). `
+      + `(You have reached the maximum of ${MAX_OWNED_ORGS} companies you can create.)` };
+  }
+  const { data, error } = await supabase
+    .rpc('create_organization', { org_name: parsed.data });
+  if (error) return dbErr(error);
+  logInfo('organization_created', { orgId: data as string });
+  revalidatePath('/dashboard');
+  return { ok: true, organizationId: data as string };
 }

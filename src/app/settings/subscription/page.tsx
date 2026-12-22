@@ -5,6 +5,7 @@ import { orgData, subscriptionData } from '@/lib/data';
 import { formatMoney } from '@/lib/money';
 import { dict } from '@/lib/i18n';
 import { paymobConfigured } from '@/lib/paymob';
+import { cancelSubscription } from '@/lib/actions';
 
 export default async function Page() {
   const { locale, supabase, org, orgId } = await orgData();
@@ -68,6 +69,8 @@ export default async function Page() {
         {' · '}{usage.storageMb}{currentLimits.storage_mb != null ? ` / ${currentLimits.storage_mb}` : ''} {t.limitStorage}
       </div>
       {!canManage && <p className="mt-2 text-sm text-muted">{t.ownerAdminOnly}</p>}
+      {canManage && subscription && subscription.status !== 'cancelled' && (
+        <form action={async () => { await cancelSubscription(); }} className="mt-2"><button className="rounded-lg border border-red-300 px-3 py-1.5 text-sm text-red-700">{locale === 'ar' ? 'إلغاء الاشتراك' : 'Cancel subscription'}</button></form>)}
     </div>
 
     <div className="mb-8 grid gap-4 md:grid-cols-3">

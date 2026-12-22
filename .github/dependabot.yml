@@ -1,0 +1,23 @@
+# Audit V-21: keep dependencies and CI actions from silently going stale.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # Minor/patch bumps land as one PR; majors (e.g. next 15 -> 16)
+      # stay individual so they get a deliberate, tested upgrade.
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
