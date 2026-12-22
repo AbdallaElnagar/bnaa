@@ -123,7 +123,7 @@ export default async function Home() {
         <CraneArt className="pointer-events-none absolute -bottom-6 end-2 -z-10 hidden h-[480px] opacity-70 lg:block xl:end-16" />
         <CraneArt className="pointer-events-none absolute -bottom-10 start-0 -z-10 hidden h-[340px] -scale-x-100 opacity-40 xl:block" />
 
-        <header className="relative mx-auto flex max-w-6xl items-center justify-between px-4 py-5 md:px-6">
+        <header className="relative mx-auto flex max-w-6xl items-center justify-between px-4 py-4 md:px-6">
           <div className="flex items-center gap-3">
             <Logo size={46} className="shadow-lg shadow-black/40 ring-1 ring-white/25" />
             <div>
@@ -142,20 +142,18 @@ export default async function Home() {
           </div>
         </header>
 
-        <div className="relative mx-auto max-w-6xl px-4 pb-14 pt-10 text-center md:px-6 md:pb-20 md:pt-16">
-          <Logo size={96} className="landing-fade-up mx-auto mb-6 rounded-3xl shadow-2xl shadow-black/50 ring-1 ring-white/25" />
-          <span className="landing-fade-up inline-flex items-center gap-2 rounded-full border border-emerald-300/40 bg-emerald2/20 px-4 py-1.5 text-sm font-semibold text-emerald-200 backdrop-blur"
-            style={{ animationDelay: '120ms' }}>
+        <div className="relative mx-auto max-w-6xl px-4 pb-10 pt-6 text-center md:px-6 md:pb-14 md:pt-10">
+          <span className="landing-fade-up inline-flex items-center gap-2 rounded-full border border-emerald-300/40 bg-emerald2/20 px-4 py-1.5 text-sm font-semibold text-emerald-200 backdrop-blur">
             <span className="landing-pulse-dot h-2 w-2 rounded-full bg-emerald-400" />
             {t.freeTrialMonth}</span>
-          <h1 className="landing-fade-up mx-auto mt-6 max-w-3xl bg-gradient-to-b from-white via-white to-emerald-200/90 bg-clip-text text-4xl font-extrabold leading-snug text-transparent drop-shadow md:text-6xl md:leading-snug"
-            style={{ animationDelay: '240ms' }}>
+          <h1 className="landing-fade-up mx-auto mt-4 max-w-3xl bg-gradient-to-b from-white via-white to-emerald-200/90 bg-clip-text text-4xl font-extrabold leading-snug text-transparent drop-shadow md:text-5xl md:leading-snug xl:text-6xl xl:leading-snug"
+            style={{ animationDelay: '120ms' }}>
             {t.landingHero}</h1>
-          <p className="landing-fade-up mx-auto mt-5 max-w-2xl text-base leading-relaxed text-slate-200 md:text-lg"
-            style={{ animationDelay: '380ms' }}>
+          <p className="landing-fade-up mx-auto mt-4 max-w-2xl text-base leading-relaxed text-slate-200 md:text-lg"
+            style={{ animationDelay: '260ms' }}>
             {t.landingSub}</p>
-          <div className="landing-fade-up mt-9 flex flex-wrap items-center justify-center gap-3"
-            style={{ animationDelay: '520ms' }}>
+          <div className="landing-fade-up mt-7 flex flex-wrap items-center justify-center gap-3"
+            style={{ animationDelay: '400ms' }}>
             <Link href="/register"
               className="landing-cta rounded-xl bg-emerald2 px-7 py-3.5 font-bold text-white shadow-xl shadow-emerald-900/50 transition hover:-translate-y-0.5 hover:brightness-110">
               {t.startFreeMonth}</Link>
@@ -165,11 +163,11 @@ export default async function Home() {
           </div>
 
           {/* Floating glass stat cards */}
-          <div className="mx-auto mt-14 grid max-w-4xl grid-cols-2 gap-3 text-start lg:grid-cols-4">
+          <div className="mx-auto mt-10 grid max-w-4xl grid-cols-2 gap-3 text-start lg:grid-cols-4">
             {c.stats.map(([Icon, value, label], i) => (
               <div key={label}
-                className="landing-fade-up rounded-2xl border border-white/15 bg-white/10 p-4 shadow-xl shadow-black/25 backdrop-blur-md transition hover:bg-white/15"
-                style={{ animationDelay: `${660 + i * 140}ms` }}>
+                className="landing-fade-up rounded-2xl border border-white/15 bg-white/10 p-3.5 shadow-xl shadow-black/25 backdrop-blur-md transition hover:bg-white/15"
+                style={{ animationDelay: `${540 + i * 140}ms` }}>
                 <div className="landing-float" style={{ animationDelay: `${i * 0.9}s` }}>
                   <Icon size={22} className="text-emerald-300" />
                   <div className="mt-2 text-lg font-extrabold leading-tight">{value}</div>
@@ -179,8 +177,8 @@ export default async function Home() {
           </div>
 
           <a href="#features"
-            className="landing-fade-up mt-10 inline-flex flex-col items-center gap-1 text-xs font-medium text-slate-300 transition hover:text-white"
-            style={{ animationDelay: '1250ms' }}>
+            className="landing-fade-up mt-7 inline-flex flex-col items-center gap-1 text-xs font-medium text-slate-300 transition hover:text-white"
+            style={{ animationDelay: '1130ms' }}>
             {c.scroll}
             <ArrowDown size={16} className="animate-bounce" />
           </a>
