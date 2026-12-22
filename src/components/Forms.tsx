@@ -760,12 +760,14 @@ export function ChoosePlanForm({ locale, planKey, disabled, priceMonthly, priceA
     priceMonthly?: string | number; priceAnnual?: string | number }) {
   const t = dict[locale]; const router = useRouter();
   const [cycle, setCycle] = useState<'monthly' | 'annual'>('monthly');
-  const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [done, setDone] = useState<false | 'pending' | 'notConnected'>(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setError(''); setDone(false);
-    const res = await choosePlan(new FormData(e.currentTarget));
+    const res: any = await choosePlan(new FormData(e.currentTarget));
+    if (res?.checkoutUrl) { window.location.href = res.checkoutUrl; return; }
     setBusy(false);
-    if (res?.error) setError(res.error); else { setDone(true); router.refresh(); }
+    if (res?.error) setError(res.error);
+    else { setDone(res?.notConnected ? 'notConnected' : 'pending'); router.refresh(); }
   }
   // Displayed price follows the selected billing cycle.
   const monthlyCents = toCents(priceMonthly);
@@ -793,7 +795,7 @@ export function ChoosePlanForm({ locale, planKey, disabled, priceMonthly, priceA
       <option value="annual">{t.annual}</option>
     </select>
     <button disabled={busy || disabled} className={`${btn} w-full disabled:opacity-50`}>{t.choosePlan}</button>
-    {done && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{t.paymentPending}. {t.gatewayNotConnected}</p>}
+    {done && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{t.paymentPending}{done === 'notConnected' ? `. ${t.gatewayNotConnected}` : ''}</p>}
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
   </form>;
 }

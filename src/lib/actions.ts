@@ -5,6 +5,7 @@ import { requireSession } from '@/lib/session';
 import { toCents } from '@/lib/money';
 import { qtyMilli, percentBp, indexScaled, percentOfCents,
   priceDifferenceCents, centsToString, milliToString } from '@/lib/decimal';
+import { paymobConfigured, createPaymobCheckout } from '@/lib/paymob';
 import { DOCUMENTS_BUCKET, MAX_DOCUMENT_BYTES, isAllowedDocument } from '@/lib/document-files';
 
 const opt = (max = 500) => z.string().trim().max(max).optional().transform(v => v || null);
@@ -841,11 +842,11 @@ export async function archivePeople(table: string, id: string) {
   return { ok: true };
 }
 
-// --- Subscriptions (Phase 7) ---
-// Choosing a plan NEVER fakes payment success: it only creates a pending
-// payment record (gateway not connected yet). An existing subscription's
-// plan/status is left unchanged until a future gateway webhook confirms
-// payment; a brand-new org gets a 30-day (full-month) trial row for the chosen plan.
+// --- Subscriptions (Phase 7 + Paymob) ---
+// Choosing a plan NEVER fakes payment success. With Paymob env vars set it
+// creates a pending payment + Paymob intention and returns the hosted
+// checkout URL; activation happens only in the HMAC-verified webhook.
+// Without credentials it only creates a pending payment (not_connected).
 export async function choosePlan(fd: FormData) {
   const { supabase, user, orgId, role } = await orgContext();
   if (role !== 'owner' && role !== 'admin') return { error: 'owner/admin only' };
@@ -861,12 +862,14 @@ export async function choosePlan(fd: FormData) {
     .eq('key', plan_key).single();
   if (!plan || !plan.is_active) return { error: 'plan not found' };
   const amount = billing_cycle === 'annual' ? plan.price_annual : plan.price_monthly;
-  const { error: payError } = await supabase.from('subscription_payments').insert({
-    organization_id: orgId, plan_key, billing_cycle, amount,
-    currency: plan.currency ?? 'EGP', status: 'pending',
-    provider: 'not_connected', provider_ref: null, paid_at: null,
-    created_by: user.id,
-  });
+  const connected = paymobConfigured();
+  const { data: payment, error: payError } = await supabase
+    .from('subscription_payments').insert({
+      organization_id: orgId, plan_key, billing_cycle, amount,
+      currency: plan.currency ?? 'EGP', status: 'pending',
+      provider: connected ? 'paymob' : 'not_connected',
+      provider_ref: null, paid_at: null, created_by: user.id,
+    }).select('id').single();
   if (payError) return { error: payError.message };
   const { data: existing } = await supabase.from('organization_subscriptions')
     .select('id').eq('organization_id', orgId).maybeSingle();
@@ -880,7 +883,25 @@ export async function choosePlan(fd: FormData) {
   }
   revalidatePath('/settings/subscription'); revalidatePath('/settings');
   revalidatePath('/dashboard');
-  return { ok: true, pending: true };
+  if (!connected) return { ok: true, pending: true, notConnected: true };
+  try {
+    const { data: profile } = await supabase.from('user_profiles')
+      .select('full_name').eq('id', user.id).maybeSingle();
+    const checkout = await createPaymobCheckout({
+      amountCents: Number(toCents(amount)), currency: plan.currency ?? 'EGP',
+      paymentId: payment.id, planKey: plan_key, billingCycle: billing_cycle,
+      email: user.email ?? '', name: (profile as any)?.full_name,
+    });
+    // Best-effort correlation ids (needs migration 11 for provider_order_id;
+    // webhook can still match by special_reference = payment id).
+    await supabase.from('subscription_payments')
+      .update({ provider_ref: checkout.intentionId,
+        provider_order_id: checkout.orderId })
+      .eq('id', payment.id).eq('organization_id', orgId);
+    return { ok: true, pending: true, checkoutUrl: checkout.checkoutUrl };
+  } catch {
+    return { ok: true, pending: true, gatewayError: true };
+  }
 }
 
 // --- Team invitations & roles (Phase 8) ---
