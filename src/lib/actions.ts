@@ -12,7 +12,8 @@ const optDate = z.string().optional().transform(v => v || null)
 const projectSchema = z.object({
   id: z.string().uuid().optional(),
   name: z.string().trim().min(2).max(200),
-  code: opt(50), client_name: opt(200), location: opt(200),
+  code: opt(50), client_name: opt(200),
+  client_id: z.string().optional().transform(v => v || null), location: opt(200),
   status: z.enum(['planning','active','on_hold','completed','archived']),
   start_date: optDate, end_date: optDate,
   budget: z.string().optional().transform(v => v ? Number(v) : null)
@@ -45,11 +46,22 @@ export async function saveProject(fd: FormData) {
   const { supabase, user, orgId } = await orgContext();
   const parsed = projectSchema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
-  const { id, ...data } = parsed.data;
-  const q = id
-    ? supabase.from('projects').update(data).eq('id', id).eq('organization_id', orgId)
-    : supabase.from('projects').insert({ ...data, organization_id: orgId, created_by: user.id });
-  const { error } = await q;
+  const { id, ...data } = parsed.data as any;
+  if (data.client_id) {
+    const { data: client } = await supabase.from('clients').select('name')
+      .eq('id', data.client_id).eq('organization_id', orgId).is('deleted_at', null).single();
+    if (!client) return { error: 'client not found' };
+    data.client_name = client.name;
+  }
+  const run = (d: any) => id
+    ? supabase.from('projects').update(d).eq('id', id).eq('organization_id', orgId)
+    : supabase.from('projects').insert({ ...d, organization_id: orgId, created_by: user.id });
+  let { error } = await run(data);
+  // Pre-migration-0006 databases have no projects.client_id yet; retry without it.
+  if (error && /client_id/.test(error.message)) {
+    const { client_id, ...rest } = data; void client_id;
+    ({ error } = await run(rest));
+  }
   if (error) return { error: error.message };
   revalidatePath('/projects'); revalidatePath('/dashboard');
   return { ok: true };
@@ -520,5 +532,125 @@ export async function saveStockMovement(fd: FormData) {
     .insert({ ...data, organization_id: orgId, created_by: user.id });
   if (error) return { error: error.message };
   revalidatePath('/inventory'); revalidatePath('/dashboard');
+  return { ok: true };
+}
+
+// --- Clients, Employees, Documents (Phase 6) ---
+const emailOpt = z.string().trim().max(200).optional().transform(v => v || null)
+  .refine(v => v === null || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'invalid email');
+const optTime = z.string().optional().transform(v => v || null)
+  .refine(v => v === null || /^\d{2}:\d{2}(:\d{2})?$/.test(v), 'invalid time');
+
+export async function saveClient(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    id: z.string().uuid().optional(),
+    name: z.string().trim().min(2).max(200),
+    contact_name: opt(200), phone: opt(50), email: emailOpt,
+    address: opt(500), notes: opt(2000),
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { id, ...data } = parsed.data;
+  const q = id
+    ? supabase.from('clients').update(data).eq('id', id).eq('organization_id', orgId)
+    : supabase.from('clients').insert({ ...data, organization_id: orgId, created_by: user.id });
+  const { error } = await q;
+  if (error) return { error: error.message };
+  revalidatePath('/clients'); revalidatePath('/dashboard'); revalidatePath('/projects');
+  return { ok: true };
+}
+
+export async function saveEmployee(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    id: z.string().uuid().optional(),
+    name: z.string().trim().min(2).max(200),
+    job_title: opt(200), department: opt(200), phone: opt(50), email: emailOpt,
+    hire_date: optDate, salary: moneyStr,
+    status: z.enum(['active','on_leave','terminated']).default('active'),
+    notes: opt(2000),
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { id, ...data } = parsed.data;
+  const q = id
+    ? supabase.from('employees').update(data).eq('id', id).eq('organization_id', orgId)
+    : supabase.from('employees').insert({ ...data, organization_id: orgId, created_by: user.id });
+  const { error } = await q;
+  if (error) return { error: error.message };
+  revalidatePath('/employees'); revalidatePath('/dashboard');
+  return { ok: true };
+}
+
+export async function markAttendance(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    employee_id: z.string().uuid(),
+    attendance_date: optDate,
+    status: z.enum(['present','absent','late','leave']),
+    check_in: optTime, check_out: optTime, notes: opt(500),
+  }).refine(d => !d.check_in || !d.check_out || d.check_out >= d.check_in,
+    { message: 'check-out before check-in' });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const data = parsed.data as any;
+  if (!data.attendance_date) data.attendance_date = new Date().toISOString().slice(0, 10);
+  const { data: employee } = await supabase.from('employees').select('id')
+    .eq('id', data.employee_id).eq('organization_id', orgId).is('deleted_at', null).single();
+  if (!employee) return { error: 'employee not found' };
+  // One record per employee per day: update today's row if it exists.
+  const { data: existing } = await supabase.from('attendance').select('id')
+    .eq('employee_id', data.employee_id).eq('attendance_date', data.attendance_date)
+    .eq('organization_id', orgId).is('deleted_at', null).maybeSingle();
+  const q = existing
+    ? supabase.from('attendance').update(data).eq('id', existing.id).eq('organization_id', orgId)
+    : supabase.from('attendance').insert({ ...data, organization_id: orgId, created_by: user.id });
+  const { error } = await q;
+  if (error) return { error: error.message };
+  revalidatePath('/employees'); revalidatePath('/dashboard');
+  return { ok: true };
+}
+
+export async function saveDocument(fd: FormData) {
+  const { supabase, user, orgId } = await orgContext();
+  const schema = z.object({
+    id: z.string().uuid().optional(),
+    project_id: z.string().optional().transform(v => v || null),
+    client_id: z.string().optional().transform(v => v || null),
+    title: z.string().trim().min(2).max(300),
+    category: z.enum(['contract','drawing','permit','invoice','report','correspondence','other'])
+      .default('other'),
+    file_url: z.string().trim().max(2000).optional().transform(v => v || null)
+      .refine(v => v === null || /^https?:\/\/[^\s]+$/.test(v), 'file URL must start with http(s)://'),
+    file_name: opt(300), file_type: opt(100),
+    file_size: z.string().trim().optional()
+      .transform(v => v ? Number(v) : null)
+      .refine(v => v === null || (Number.isInteger(v) && v >= 0), 'invalid file size'),
+    notes: opt(2000),
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { id, ...data } = parsed.data;
+  const q = id
+    ? supabase.from('documents').update(data).eq('id', id).eq('organization_id', orgId)
+    : supabase.from('documents').insert({ ...data, organization_id: orgId,
+        created_by: user.id, uploaded_by: user.id });
+  const { error } = await q;
+  if (error) return { error: error.message };
+  revalidatePath('/documents'); revalidatePath('/dashboard');
+  return { ok: true };
+}
+
+export async function archivePeople(table: string, id: string) {
+  const { supabase, orgId } = await orgContext();
+  if (!['clients','employees','documents','attendance'].includes(table)
+    || !z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const { error } = await supabase.from(table)
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('id', id).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  revalidatePath('/clients'); revalidatePath('/employees');
+  revalidatePath('/documents'); revalidatePath('/dashboard');
   return { ok: true };
 }

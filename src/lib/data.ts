@@ -71,3 +71,18 @@ export async function procurementTotals(supabase: any, orgId: string) {
     stockValue,
   };
 }
+
+export async function peopleTotals(supabase: any, orgId: string) {
+  const today = new Date().toISOString().slice(0, 10);
+  const count = (table: string) => supabase.from(table)
+    .select('id', { count: 'exact', head: true })
+    .eq('organization_id', orgId).is('deleted_at', null);
+  const [clients, employees, documents, present] = await Promise.all([
+    count('clients'), count('employees'), count('documents'),
+    supabase.from('attendance').select('id', { count: 'exact', head: true })
+      .eq('organization_id', orgId).eq('attendance_date', today)
+      .in('status', ['present','late']).is('deleted_at', null),
+  ]);
+  return { clientCount: clients.count ?? 0, employeeCount: employees.count ?? 0,
+    documentCount: documents.count ?? 0, presentToday: present.count ?? 0 };
+}

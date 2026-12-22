@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { LayoutDashboard, FolderKanban, CheckSquare, Wallet, FileText, ShoppingCart, Package, FolderOpen, BarChart3, Settings, LogOut } from 'lucide-react';
+import { LayoutDashboard, FolderKanban, CheckSquare, Wallet, FileText, ShoppingCart, Package, FolderOpen, BarChart3, Settings, LogOut, Building2, Users } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { dict, type Locale } from '@/lib/i18n';
 import LanguageToggle from './LanguageToggle';
@@ -12,7 +12,8 @@ export default function Shell({ locale, orgName, children }: { locale: Locale; o
     ['/dashboard', t.dashboard, LayoutDashboard], ['/projects', t.projects, FolderKanban],
     ['/tasks', t.tasks, CheckSquare], ['/finance', t.finance, Wallet],
     ['/contracts', t.contracts, FileText], ['/procurement', t.procurement, ShoppingCart],
-    ['/inventory', t.inventory, Package], ['/documents', t.documents, FolderOpen],
+    ['/inventory', t.inventory, Package], ['/clients', t.clients, Building2],
+    ['/employees', t.employees, Users], ['/documents', t.documents, FolderOpen],
     ['/reports', t.reports, BarChart3], ['/settings', t.settings, Settings],
   ] as const;
   async function logout() { await createClient().auth.signOut(); router.push('/login'); router.refresh(); }

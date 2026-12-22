@@ -7,6 +7,8 @@ import { saveContract, saveContractItem, saveClaim, setClaimStatus,
   savePriceDifference, archiveContract } from '@/lib/actions';
 import { saveSupplier, savePurchaseOrder, setPOStatus, savePOItem,
   archiveProcurement, saveInventoryItem, saveStockMovement } from '@/lib/actions';
+import { saveClient, saveEmployee, markAttendance, saveDocument,
+  archivePeople } from '@/lib/actions';
 import { formatCents, toCents } from '@/lib/money';
 import { qtyMilli, percentBp, indexScaled, lineAmountCents, percentOfCents,
   priceDifferenceCents } from '@/lib/decimal';
@@ -27,7 +29,7 @@ function useSubmit(action: (fd: FormData) => Promise<any>, onDone?: () => void) 
   return { submit, error, busy };
 }
 
-export function ProjectForm({ locale, project }: { locale: Locale; project?: any }) {
+export function ProjectForm({ locale, project, clients = [] }: { locale: Locale; project?: any; clients?: Opt[] }) {
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveProject, () => setOpen(false));
   if (!open) return <button className={project ? btnGhost : btn} onClick={() => setOpen(true)}>{project ? t.edit : t.newProject}</button>;
@@ -35,7 +37,14 @@ export function ProjectForm({ locale, project }: { locale: Locale; project?: any
     {project && <input type="hidden" name="id" value={project.id} />}
     <div><label className={label}>{t.projectName} *</label><input name="name" required minLength={2} defaultValue={project?.name ?? ''} className={input} /></div>
     <div><label className={label}>{t.code}</label><input name="code" defaultValue={project?.code ?? ''} className={input} /></div>
-    <div><label className={label}>{t.client}</label><input name="client_name" defaultValue={project?.client_name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.client}</label>
+      {clients.length
+        ? <select name="client_id" defaultValue={project?.client_id ?? ''} className={input}>
+            <option value="">{t.selectClient}</option>
+            {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        : <input name="client_name" defaultValue={project?.client_name ?? ''} className={input} />}
+    </div>
     <div><label className={label}>{t.location}</label><input name="location" defaultValue={project?.location ?? ''} className={input} /></div>
     <div><label className={label}>{t.status}</label>
       <select name="status" defaultValue={project?.status ?? 'planning'} className={input}>
@@ -528,4 +537,126 @@ export function ArchiveProcurementButton({ locale, table, id, poId }:
   const t = dict[locale]; const router = useRouter();
   return <button className={btnGhost}
     onClick={async () => { await archiveProcurement(table, id, poId); router.refresh(); }}>{t.archive}</button>;
+}
+
+// --- Clients, Employees, Documents (Phase 6) ---
+export function ClientForm({ locale, client }: { locale: Locale; client?: any }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(saveClient, () => setOpen(false));
+  if (!open) return <button className={client ? btnGhost : btn} onClick={() => setOpen(true)}>{client ? t.edit : t.newClient}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    {client && <input type="hidden" name="id" value={client.id} />}
+    <div><label className={label}>{t.clientName} *</label>
+      <input name="name" required minLength={2} defaultValue={client?.name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.contactName}</label>
+      <input name="contact_name" defaultValue={client?.contact_name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.phone}</label>
+      <input name="phone" defaultValue={client?.phone ?? ''} className={input} /></div>
+    <div><label className={label}>{t.email}</label>
+      <input name="email" type="email" defaultValue={client?.email ?? ''} className={input} /></div>
+    <div className="sm:col-span-2"><label className={label}>{t.address}</label>
+      <input name="address" defaultValue={client?.address ?? ''} className={input} /></div>
+    <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
+      <textarea name="notes" rows={2} defaultValue={client?.notes ?? ''} className={input} /></div>
+    {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
+  </form>;
+}
+
+export function EmployeeForm({ locale, employee }: { locale: Locale; employee?: any }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(saveEmployee, () => setOpen(false));
+  if (!open) return <button className={employee ? btnGhost : btn} onClick={() => setOpen(true)}>{employee ? t.edit : t.newEmployee}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    {employee && <input type="hidden" name="id" value={employee.id} />}
+    <div><label className={label}>{t.employeeName} *</label>
+      <input name="name" required minLength={2} defaultValue={employee?.name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.jobTitle}</label>
+      <input name="job_title" defaultValue={employee?.job_title ?? ''} className={input} /></div>
+    <div><label className={label}>{t.department}</label>
+      <input name="department" defaultValue={employee?.department ?? ''} className={input} /></div>
+    <div><label className={label}>{t.phone}</label>
+      <input name="phone" defaultValue={employee?.phone ?? ''} className={input} /></div>
+    <div><label className={label}>{t.email}</label>
+      <input name="email" type="email" defaultValue={employee?.email ?? ''} className={input} /></div>
+    <div><label className={label}>{t.hireDate}</label>
+      <input name="hire_date" type="date" defaultValue={employee?.hire_date ?? ''} className={input} /></div>
+    <div><label className={label}>{t.salary}</label>
+      <input name="salary" type="number" min="0" step="0.01" defaultValue={employee?.salary ?? ''} className={input} /></div>
+    <div><label className={label}>{t.status}</label>
+      <select name="status" defaultValue={employee?.status ?? 'active'} className={input}>
+        {(['active','on_leave','terminated'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
+      </select></div>
+    <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
+      <textarea name="notes" rows={2} defaultValue={employee?.notes ?? ''} className={input} /></div>
+    {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
+  </form>;
+}
+
+export function AttendanceForm({ locale, employeeId, today }:
+  { locale: Locale; employeeId: string; today?: any }) {
+  const t = dict[locale];
+  const { submit, error, busy } = useSubmit(markAttendance);
+  return <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+    <input type="hidden" name="employee_id" value={employeeId} />
+    <div><label className={label}>{t.attendance}</label>
+      <select name="status" defaultValue={today?.status ?? 'present'}
+        className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm">
+        {(['present','absent','late','leave'] as const).map(s => <option key={s} value={s}>{t[s]}</option>)}
+      </select></div>
+    <div><label className={label}>{t.checkIn}</label>
+      <input name="check_in" type="time" defaultValue={today?.check_in?.slice(0,5) ?? ''}
+        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" /></div>
+    <div><label className={label}>{t.checkOut}</label>
+      <input name="check_out" type="time" defaultValue={today?.check_out?.slice(0,5) ?? ''}
+        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" /></div>
+    <button disabled={busy} className={btnGhost}>{t.markAttendance}</button>
+    {error && <span className="text-sm text-red-700">{error}</span>}
+  </form>;
+}
+
+const DOC_CATEGORIES = ['contract','drawing','permit','invoice','report','correspondence','other'] as const;
+export function DocumentForm({ locale, projects, clients, document: doc }:
+  { locale: Locale; projects: Opt[]; clients: Opt[]; document?: any }) {
+  const t = dict[locale]; const [open, setOpen] = useState(false);
+  const { submit, error, busy } = useSubmit(saveDocument, () => setOpen(false));
+  if (!open) return <button className={doc ? btnGhost : btn} onClick={() => setOpen(true)}>{doc ? t.edit : t.newDocument}</button>;
+  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    {doc && <input type="hidden" name="id" value={doc.id} />}
+    <div className="sm:col-span-2"><label className={label}>{t.documentTitle} *</label>
+      <input name="title" required minLength={2} defaultValue={doc?.title ?? ''} className={input} /></div>
+    <div><label className={label}>{t.documentCategory}</label>
+      <select name="category" defaultValue={doc?.category ?? 'other'} className={input}>
+        {DOC_CATEGORIES.map(c => <option key={c} value={c}>{(t as any)[`doc_${c}`]}</option>)}
+      </select></div>
+    <div><label className={label}>{t.project}</label>
+      <select name="project_id" defaultValue={doc?.project_id ?? ''} className={input}>
+        <option value="">{t.general}</option>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></div>
+    <div><label className={label}>{t.client}</label>
+      <select name="client_id" defaultValue={doc?.client_id ?? ''} className={input}>
+        <option value="">—</option>
+        {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select></div>
+    <div className="sm:col-span-2"><label className={label}>{t.fileUrl}</label>
+      <input name="file_url" type="url" dir="ltr" placeholder="https://…"
+        defaultValue={doc?.file_url ?? ''} className={input} />
+      <p className="mt-1 text-xs text-muted">{t.fileUrlHint}</p></div>
+    <div><label className={label}>{t.fileName}</label>
+      <input name="file_name" defaultValue={doc?.file_name ?? ''} className={input} /></div>
+    <div><label className={label}>{t.fileType}</label>
+      <input name="file_type" placeholder="PDF" defaultValue={doc?.file_type ?? ''} className={input} /></div>
+    <div><label className={label}>{t.fileSize}</label>
+      <input name="file_size" type="number" min="0" step="1" defaultValue={doc?.file_size ?? ''} className={input} /></div>
+    <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
+      <textarea name="notes" rows={2} defaultValue={doc?.notes ?? ''} className={input} /></div>
+    {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
+  </form>;
+}
+
+export function ArchivePeopleButton({ locale, table, id }:
+  { locale: Locale; table: string; id: string }) {
+  const t = dict[locale]; const router = useRouter();
+  return <button className={btnGhost}
+    onClick={async () => { await archivePeople(table, id); router.refresh(); }}>{t.archive}</button>;
 }

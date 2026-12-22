@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import Shell from '@/components/Shell';
 import CreateOrg from '@/components/CreateOrg';
-import { orgData, financeTotals, contractTotals, procurementTotals } from '@/lib/data';
+import { orgData, financeTotals, contractTotals, procurementTotals, peopleTotals } from '@/lib/data';
 import { formatCents } from '@/lib/money';
 import { dict } from '@/lib/i18n';
 export default async function Dashboard() {
@@ -17,6 +17,7 @@ export default async function Dashboard() {
   const fin = await financeTotals(supabase, orgId);
   const con = await contractTotals(supabase, orgId);
   const proc = await procurementTotals(supabase, orgId);
+  const people = await peopleTotals(supabase, orgId);
   const conCards = [
     [t.totalContractValue, con.totalValue],
     [t.totalClaimsNet, con.claimsNet],
@@ -56,6 +57,17 @@ export default async function Dashboard() {
       <Link href="/inventory" className="rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
         <div className="text-xl font-bold text-navy">{formatCents(proc.stockValue, locale)} <span className="text-sm text-muted">{t.egp}</span></div>
         <div className="mt-1 text-sm text-muted">{t.stockValue}</div></Link>
+    </div>
+    <h2 className="mb-3 mt-8 text-lg font-bold text-navy">{t.peopleSummary}</h2>
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {([[t.totalClients, people.clientCount, '/clients'],
+         [t.totalEmployees, people.employeeCount, '/employees'],
+         [t.presentToday, people.presentToday, '/employees'],
+         [t.totalDocuments, people.documentCount, '/documents']] as const)
+        .map(([label, value, href]) => (
+        <Link key={label} href={href} className="rounded-2xl bg-surface p-5 shadow-sm hover:shadow">
+          <div className="text-xl font-bold text-navy">{value}</div>
+          <div className="mt-1 text-sm text-muted">{label}</div></Link>))}
     </div>
     <h2 className="mb-3 mt-8 text-lg font-bold text-navy">{t.contractsSummary}</h2>
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{conCards.map(([label, cents]) => (
