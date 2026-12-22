@@ -697,3 +697,117 @@ export async function choosePlan(fd: FormData) {
   revalidatePath('/dashboard');
   return { ok: true, pending: true };
 }
+
+// --- Team invitations & roles (Phase 8) ---
+// Raw invite tokens are never stored: only their sha256 hash goes to the DB,
+// and the raw link is returned once for the inviter to copy (email sending
+// is not connected yet).
+const ROLE_KEYS = ['owner','admin','project_manager','site_engineer','accountant',
+  'procurement_officer','hr_manager','employee','viewer'] as const;
+
+async function teamContext() {
+  const ctx = await orgContext();
+  if (ctx.role !== 'owner' && ctx.role !== 'admin')
+    return { ...ctx, error: 'owner/admin only' as const };
+  return { ...ctx, error: null };
+}
+
+export async function createInvite(fd: FormData) {
+  const { supabase, user, orgId, role, error } = await teamContext();
+  if (error) return { error };
+  const schema = z.object({
+    email: z.string().trim().toLowerCase().email().max(200),
+    role_key: z.enum(ROLE_KEYS),
+  });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  if (parsed.data.role_key === 'owner' && role !== 'owner')
+    return { error: 'only an owner can invite an owner' };
+  const { randomBytes, createHash } = await import('node:crypto');
+  const { headers } = await import('next/headers');
+  const token = randomBytes(32).toString('base64url');
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const { error: dbError } = await supabase.from('organization_invites').insert({
+    organization_id: orgId, email: parsed.data.email,
+    role_key: parsed.data.role_key, token_hash: tokenHash,
+    invited_by: user.id,
+    expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+  });
+  if (dbError) return { error: dbError.message };
+  const h = await headers();
+  const origin = process.env.NEXT_PUBLIC_APP_URL
+    || `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('host')}`;
+  revalidatePath('/settings/team');
+  return { ok: true, inviteLink: `${origin.replace(/\/$/, '')}/invite/${token}` };
+}
+
+export async function revokeInvite(id: string) {
+  const { supabase, orgId, error } = await teamContext();
+  if (error) return { error };
+  if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const { error: dbError } = await supabase.from('organization_invites')
+    .update({ status: 'revoked' })
+    .eq('id', id).eq('organization_id', orgId).eq('status', 'pending');
+  if (dbError) return { error: dbError.message };
+  revalidatePath('/settings/team');
+  return { ok: true };
+}
+
+async function memberGuard(memberId: string) {
+  const ctx = await teamContext();
+  if (ctx.error) return { ...ctx, target: null, ownerCount: 0 };
+  const { data: target } = await ctx.supabase.from('organization_members')
+    .select('id, user_id, role_key, status')
+    .eq('id', memberId).eq('organization_id', ctx.orgId).single();
+  if (!target) return { ...ctx, target: null, ownerCount: 0, error: 'member not found' as const };
+  const { count } = await ctx.supabase.from('organization_members')
+    .select('id', { count: 'exact', head: true })
+    .eq('organization_id', ctx.orgId).eq('role_key', 'owner').eq('status', 'active');
+  return { ...ctx, target, ownerCount: count ?? 0 };
+}
+
+export async function changeMemberRole(memberId: string, roleKey: string) {
+  const parsed = z.enum(ROLE_KEYS).safeParse(roleKey);
+  if (!parsed.success || !z.string().uuid().safeParse(memberId).success)
+    return { error: 'invalid' };
+  const { supabase, orgId, role, target, ownerCount, error } = await memberGuard(memberId);
+  if (error || !target) return { error: error ?? 'member not found' };
+  if (target.role_key === 'owner' && role !== 'owner')
+    return { error: 'only an owner can change an owner role' };
+  if (parsed.data === 'owner' && role !== 'owner')
+    return { error: 'only an owner can grant owner role' };
+  if (target.role_key === 'owner' && parsed.data !== 'owner' && ownerCount <= 1)
+    return { error: 'cannot demote the last owner' };
+  const { error: dbError } = await supabase.from('organization_members')
+    .update({ role_key: parsed.data })
+    .eq('id', memberId).eq('organization_id', orgId);
+  if (dbError) return { error: dbError.message };
+  revalidatePath('/settings/team');
+  return { ok: true };
+}
+
+export async function removeMember(memberId: string) {
+  if (!z.string().uuid().safeParse(memberId).success) return { error: 'invalid' };
+  const { supabase, user, orgId, role, target, ownerCount, error } =
+    await memberGuard(memberId);
+  if (error || !target) return { error: error ?? 'member not found' };
+  if (target.user_id === user.id) return { error: 'cannot remove yourself' };
+  if (target.role_key === 'owner' && role !== 'owner')
+    return { error: 'only an owner can remove an owner' };
+  if (target.role_key === 'owner' && ownerCount <= 1)
+    return { error: 'cannot remove the last owner' };
+  const { error: dbError } = await supabase.from('organization_members')
+    .delete().eq('id', memberId).eq('organization_id', orgId);
+  if (dbError) return { error: dbError.message };
+  revalidatePath('/settings/team');
+  return { ok: true };
+}
+
+export async function acceptInvite(token: string) {
+  const { supabase } = await requireSession();
+  if (!token || token.length < 20 || token.length > 200) return { error: 'invalid invite' };
+  const { data, error } = await supabase.rpc('accept_invite', { invite_token: token });
+  if (error) return { error: error.message };
+  revalidatePath('/dashboard'); revalidatePath('/settings/team');
+  return { ok: true, organizationId: data as string };
+}

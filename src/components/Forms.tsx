@@ -8,7 +8,8 @@ import { saveContract, saveContractItem, saveClaim, setClaimStatus,
 import { saveSupplier, savePurchaseOrder, setPOStatus, savePOItem,
   archiveProcurement, saveInventoryItem, saveStockMovement } from '@/lib/actions';
 import { saveClient, saveEmployee, markAttendance, saveDocument,
-  archivePeople, choosePlan } from '@/lib/actions';
+  archivePeople, choosePlan, createInvite, revokeInvite,
+  changeMemberRole, removeMember, acceptInvite } from '@/lib/actions';
 import { formatCents, toCents } from '@/lib/money';
 import { qtyMilli, percentBp, indexScaled, lineAmountCents, percentOfCents,
   priceDifferenceCents } from '@/lib/decimal';
@@ -682,4 +683,99 @@ export function ChoosePlanForm({ locale, planKey, disabled }: { locale: Locale; 
     {done && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{t.paymentPending}. {t.gatewayNotConnected}</p>}
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
   </form>;
+}
+
+export const ROLE_KEYS_UI = ['owner','admin','project_manager','site_engineer',
+  'accountant','procurement_officer','hr_manager','employee','viewer'] as const;
+
+export function InviteForm({ locale, canInviteOwner }:
+  { locale: Locale; canInviteOwner: boolean }) {
+  const t = dict[locale]; const router = useRouter();
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [link, setLink] = useState(''); const [copied, setCopied] = useState(false);
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setBusy(true); setError(''); setLink(''); setCopied(false);
+    const res: any = await createInvite(new FormData(e.currentTarget));
+    setBusy(false);
+    if (res?.error) setError(res.error);
+    else { setLink(res.inviteLink ?? ''); router.refresh(); }
+  }
+  return <form onSubmit={submit} className="mb-6 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+    <div className="sm:col-span-2 text-lg font-bold text-navy">{t.inviteMember}</div>
+    <div><label className={label}>{t.inviteEmail} *</label>
+      <input name="email" type="email" dir="ltr" required className={input} /></div>
+    <div><label className={label}>{t.role}</label>
+      <select name="role_key" defaultValue="employee" className={input}>
+        {ROLE_KEYS_UI.filter(r => r !== 'owner' || canInviteOwner)
+          .map(r => <option key={r} value={r}>{r}</option>)}
+      </select></div>
+    {link && <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 sm:col-span-2">
+      <p className="mb-2">{t.inviteLinkOnce}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input readOnly dir="ltr" value={link} className={`${input} min-w-64 flex-1`}
+          onFocus={e => e.currentTarget.select()} />
+        <button type="button" className={btnGhost} onClick={async () => {
+          try { await navigator.clipboard.writeText(link); setCopied(true); } catch {}
+        }}>{copied ? t.copied : t.copyLink}</button>
+      </div>
+    </div>}
+    {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
+    <div className="sm:col-span-2"><button disabled={busy} className={btn}>{t.sendInvite}</button></div>
+  </form>;
+}
+
+export function MemberActions({ locale, memberId, roleKey, canGrantOwner, isSelf }:
+  { locale: Locale; memberId: string; roleKey: string;
+    canGrantOwner: boolean; isSelf: boolean }) {
+  const t = dict[locale]; const router = useRouter();
+  const [role, setRole] = useState(roleKey); const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function run(fn: () => Promise<any>) {
+    setBusy(true); setError('');
+    const res = await fn(); setBusy(false);
+    if (res?.error) setError(res.error); else router.refresh();
+  }
+  return <div className="flex flex-wrap items-center gap-2">
+    <select value={role} onChange={e => setRole(e.target.value)} className={`${input} w-auto`}>
+      {ROLE_KEYS_UI.filter(r => r !== 'owner' || canGrantOwner || roleKey === 'owner')
+        .map(r => <option key={r} value={r}>{r}</option>)}
+    </select>
+    <button disabled={busy || role === roleKey} className={btnGhost}
+      onClick={() => run(() => changeMemberRole(memberId, role))}>{t.changeRole}</button>
+    {!isSelf && <button disabled={busy} className={btnGhost}
+      onClick={() => run(() => removeMember(memberId))}>{t.removeMember}</button>}
+    {error && <span className="text-sm text-red-700">{error}</span>}
+  </div>;
+}
+
+export function RevokeInviteButton({ locale, id }: { locale: Locale; id: string }) {
+  const t = dict[locale]; const router = useRouter(); const [error, setError] = useState('');
+  return <span className="flex items-center gap-2">
+    <button className={btnGhost} onClick={async () => {
+      const res: any = await revokeInvite(id);
+      if (res?.error) setError(res.error); else router.refresh();
+    }}>{t.revoke}</button>
+    {error && <span className="text-sm text-red-700">{error}</span>}
+  </span>;
+}
+
+export function AcceptInviteButton({ locale, token }:
+  { locale: Locale; token: string }) {
+  const t = dict[locale]; const router = useRouter();
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  if (done) return <div className="space-y-3">
+    <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{t.inviteAccepted}</p>
+    <button className={btn} onClick={() => { router.push('/dashboard'); router.refresh(); }}>
+      {t.goDashboard}</button>
+  </div>;
+  return <div className="space-y-3">
+    <button disabled={busy} className={btn} onClick={async () => {
+      setBusy(true); setError('');
+      const res: any = await acceptInvite(token);
+      setBusy(false);
+      if (res?.error) setError(res.error); else setDone(true);
+    }}>{t.acceptInvite}</button>
+    {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+  </div>;
 }

@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { dict, type Locale } from '@/lib/i18n';
-export default function AuthForm({ mode, locale }: { mode: 'login' | 'register'; locale: Locale }) {
+export default function AuthForm({ mode, locale, next }: { mode: 'login' | 'register'; locale: Locale; next?: string }) {
+  const dest = next && next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard';
   const t = dict[locale]; const router = useRouter();
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [name, setName] = useState(''); const [error, setError] = useState(''); const [info, setInfo] = useState(''); const [busy, setBusy] = useState(false);
@@ -16,10 +17,10 @@ export default function AuthForm({ mode, locale }: { mode: 'login' | 'register';
         options: { data: { full_name: name }, emailRedirectTo: `${location.origin}/auth/callback` } });
       if (error) setError(error.message);
       else if (!data.session) setInfo(t.checkEmail);
-      else router.push('/dashboard');
+      else router.push(dest);
     } else {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) setError(error.message); else { router.push('/dashboard'); router.refresh(); }
+      if (error) setError(error.message); else { router.push(dest); router.refresh(); }
     }
     setBusy(false);
   }
@@ -42,7 +43,7 @@ export default function AuthForm({ mode, locale }: { mode: 'login' | 'register';
       <button disabled={busy} className="w-full rounded-lg bg-brand py-2.5 font-semibold text-white disabled:opacity-60">
         {mode === 'login' ? t.login : t.register}</button>
       <p className="mt-4 text-center text-sm text-muted">
-        <Link className="text-brand" href={mode === 'login' ? '/register' : '/login'}>
+        <Link className="text-brand" href={`${mode === 'login' ? '/register' : '/login'}${dest !== '/dashboard' ? `?next=${encodeURIComponent(dest)}` : ''}`}>
           {mode === 'login' ? t.noAccount : t.haveAccount}</Link></p>
     </form>
   );
