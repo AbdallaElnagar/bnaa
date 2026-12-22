@@ -5,6 +5,7 @@ import { requireSession } from '@/lib/session';
 import { toCents } from '@/lib/money';
 import { qtyMilli, percentBp, indexScaled, percentOfCents,
   priceDifferenceCents, centsToString, milliToString } from '@/lib/decimal';
+import { DOCUMENTS_BUCKET, MAX_DOCUMENT_BYTES, isAllowedDocument } from '@/lib/document-files';
 
 const opt = (max = 500) => z.string().trim().max(max).optional().transform(v => v || null);
 const optDate = z.string().optional().transform(v => v || null)
@@ -628,11 +629,25 @@ export async function saveDocument(fd: FormData) {
     file_size: z.string().trim().optional()
       .transform(v => v ? Number(v) : null)
       .refine(v => v === null || (Number.isInteger(v) && v >= 0), 'invalid file size'),
+    // Set only when the client just uploaded a file to Storage; absent on
+    // plain metadata/external-link saves so pre-migration DBs keep working
+    // and edits never wipe an existing upload.
+    storage_path: z.string().trim().max(500).optional(),
     notes: opt(2000),
   });
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
-  const { id, ...data } = parsed.data;
+  const { id, storage_path, ...data } = parsed.data as any;
+  if (storage_path) {
+    // Path must be {orgId}/{uuid}-{filename} with an allowed extension.
+    const prefix = `${orgId}/`;
+    if (!storage_path.startsWith(prefix) || storage_path.slice(prefix.length).includes('/')
+        || !isAllowedDocument(storage_path))
+      return { error: 'invalid storage path' };
+    if (data.file_size != null && data.file_size > MAX_DOCUMENT_BYTES)
+      return { error: 'file exceeds 20 MB' };
+    data.storage_path = storage_path;
+  }
   const q = id
     ? supabase.from('documents').update(data).eq('id', id).eq('organization_id', orgId)
     : supabase.from('documents').insert({ ...data, organization_id: orgId,
@@ -641,6 +656,68 @@ export async function saveDocument(fd: FormData) {
   if (error) return { error: error.message };
   revalidatePath('/documents'); revalidatePath('/dashboard');
   return { ok: true };
+}
+
+// --- Document Storage (Phase 9): signed download + file cleanup ---
+async function documentRow(supabase: any, orgId: string, id: string) {
+  let res = await supabase.from('documents')
+    .select('id, file_url, file_name, storage_path')
+    .eq('id', id).eq('organization_id', orgId).is('deleted_at', null).maybeSingle();
+  // Pre-migration-0009 databases have no storage_path column yet.
+  if (res.error && /storage_path/.test(res.error.message)) {
+    res = await supabase.from('documents').select('id, file_url, file_name')
+      .eq('id', id).eq('organization_id', orgId).is('deleted_at', null).maybeSingle();
+  }
+  return res.data as any;
+}
+
+export async function getDocumentDownloadUrl(id: string) {
+  const { supabase, orgId } = await orgContext();
+  if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const doc = await documentRow(supabase, orgId, id);
+  if (!doc) return { error: 'document not found' };
+  if (doc.storage_path) {
+    const { data, error } = await supabase.storage.from(DOCUMENTS_BUCKET)
+      .createSignedUrl(doc.storage_path, 3600,
+        doc.file_name ? { download: doc.file_name } : undefined);
+    if (error) return { error: error.message };
+    return { ok: true, url: data.signedUrl };
+  }
+  if (doc.file_url) return { ok: true, url: doc.file_url };
+  return { error: 'no file attached' };
+}
+
+// Remove one uploaded object (replace/cleanup). Path must sit under the
+// session organization's folder; storage RLS also enforces documents.update.
+export async function removeDocumentFile(storagePath: string) {
+  const { supabase, orgId } = await orgContext();
+  if (!storagePath.startsWith(`${orgId}/`)
+      || storagePath.slice(orgId.length + 1).includes('/'))
+    return { error: 'invalid storage path' };
+  const { error } = await supabase.storage.from(DOCUMENTS_BUCKET).remove([storagePath]);
+  if (error) return { error: error.message };
+  return { ok: true };
+}
+
+// Archive a document and remove its uploaded file if it has one. Metadata
+// archive is authoritative; a failed file removal is reported as a warning.
+export async function archiveDocument(id: string) {
+  const { supabase, orgId } = await orgContext();
+  if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const doc = await documentRow(supabase, orgId, id);
+  if (!doc) return { error: 'document not found' };
+  const { error } = await supabase.from('documents')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('id', id).eq('organization_id', orgId);
+  if (error) return { error: error.message };
+  let warning: string | undefined;
+  if (doc.storage_path) {
+    const { error: rmError } = await supabase.storage
+      .from(DOCUMENTS_BUCKET).remove([doc.storage_path]);
+    if (rmError) warning = rmError.message;
+  }
+  revalidatePath('/documents'); revalidatePath('/dashboard');
+  return { ok: true, warning };
 }
 
 export async function archivePeople(table: string, id: string) {

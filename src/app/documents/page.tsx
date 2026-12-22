@@ -1,6 +1,7 @@
 import Shell from '@/components/Shell';
 import CreateOrg from '@/components/CreateOrg';
-import { DocumentForm, ArchivePeopleButton } from '@/components/Forms';
+import { DocumentForm, DocumentDownloadButton, ArchiveDocumentButton } from '@/components/Forms';
+import { formatFileSize } from '@/lib/document-files';
 import { orgData } from '@/lib/data';
 import { dict } from '@/lib/i18n';
 
@@ -29,7 +30,7 @@ export default async function Page({ searchParams }:
   return <Shell locale={locale} orgName={org?.organizations?.name}>
     <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-2xl font-bold text-navy">{t.documents}</h1>
-      <DocumentForm locale={locale} projects={projects ?? []} clients={clients ?? []} />
+      <DocumentForm locale={locale} projects={projects ?? []} clients={clients ?? []} orgId={orgId} />
     </div>
     <p className="mb-4 text-sm text-muted">{t.fileUrlHint}</p>
     <form method="get" className="mb-6 flex flex-wrap items-end gap-2">
@@ -56,16 +57,18 @@ export default async function Page({ searchParams }:
             <div className="text-xs text-muted">
               {[d.project_id ? projectName.get(d.project_id) : '',
                 d.client_id ? clientName.get(d.client_id) : '',
-                d.file_name, d.file_type,
-                d.file_size != null ? `${Number(d.file_size).toLocaleString()} B` : '']
+                d.storage_path ? t.uploadedFile : (d.file_url ? t.externalLink : ''),
+                d.file_name, d.file_type, formatFileSize(d.file_size)]
                 .filter(Boolean).join(' · ')}
             </div>
           </div>
-          {d.file_url && <a href={d.file_url} target="_blank" rel="noreferrer"
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-brand hover:bg-slate-50">
-            {t.openFile}</a>}
-          <DocumentForm locale={locale} projects={projects ?? []} clients={clients ?? []} document={d} />
-          <ArchivePeopleButton locale={locale} table="documents" id={d.id} />
+          {d.storage_path
+            ? <DocumentDownloadButton locale={locale} id={d.id} />
+            : d.file_url && <a href={d.file_url} target="_blank" rel="noreferrer"
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-brand hover:bg-slate-50">
+                {t.openFile}</a>}
+          <DocumentForm locale={locale} projects={projects ?? []} clients={clients ?? []} document={d} orgId={orgId} />
+          <ArchiveDocumentButton locale={locale} id={d.id} />
         </div>))}</div>}
   </Shell>;
 }

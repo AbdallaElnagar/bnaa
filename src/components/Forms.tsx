@@ -9,7 +9,12 @@ import { saveSupplier, savePurchaseOrder, setPOStatus, savePOItem,
   archiveProcurement, saveInventoryItem, saveStockMovement } from '@/lib/actions';
 import { saveClient, saveEmployee, markAttendance, saveDocument,
   archivePeople, choosePlan, createInvite, revokeInvite,
-  changeMemberRole, removeMember, acceptInvite } from '@/lib/actions';
+  changeMemberRole, removeMember, acceptInvite,
+  getDocumentDownloadUrl, archiveDocument, removeDocumentFile } from '@/lib/actions';
+import { createClient } from '@/lib/supabase/client';
+import { DOCUMENTS_BUCKET, DOCUMENT_ACCEPT, MAX_DOCUMENT_BYTES,
+  isAllowedDocument, documentExtension, documentMime,
+  safeDocumentFileName } from '@/lib/document-files';
 import { formatCents, toCents } from '@/lib/money';
 import { qtyMilli, percentBp, indexScaled, lineAmountCents, percentOfCents,
   priceDifferenceCents } from '@/lib/decimal';
@@ -616,15 +621,56 @@ export function AttendanceForm({ locale, employeeId, today }:
 }
 
 const DOC_CATEGORIES = ['contract','drawing','permit','invoice','report','correspondence','other'] as const;
-export function DocumentForm({ locale, projects, clients, document: doc }:
-  { locale: Locale; projects: Opt[]; clients: Opt[]; document?: any }) {
-  const t = dict[locale]; const [open, setOpen] = useState(false);
-  const { submit, error, busy } = useSubmit(saveDocument, () => setOpen(false));
+export function DocumentForm({ locale, projects, clients, document: doc, orgId }:
+  { locale: Locale; projects: Opt[]; clients: Opt[]; document?: any; orgId: string }) {
+  const t = dict[locale]; const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [title, setTitle] = useState(doc?.title ?? '');
   if (!open) return <button className={doc ? btnGhost : btn} onClick={() => setOpen(true)}>{doc ? t.edit : t.newDocument}</button>;
+
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setBusy(true); setError('');
+    const fd = new FormData(e.currentTarget);
+    const file = fd.get('file');
+    fd.delete('file');
+    let uploadedPath = '';
+    if (file instanceof File && file.size > 0) {
+      if (!isAllowedDocument(file.name)) { setBusy(false); setError(t.fileTypeNotAllowed); return; }
+      if (file.size > MAX_DOCUMENT_BYTES) { setBusy(false); setError(t.fileTooLarge); return; }
+      // Direct upload to the private bucket under the org folder; storage
+      // RLS enforces membership + documents.create. Metadata is then saved
+      // through the server action (org always re-derived from session).
+      uploadedPath = `${orgId}/${crypto.randomUUID()}-${safeDocumentFileName(file.name)}`;
+      const supabase = createClient();
+      const { error: upError } = await supabase.storage.from(DOCUMENTS_BUCKET)
+        .upload(uploadedPath, file, { contentType: documentMime(file.name, file.type), upsert: false });
+      if (upError) { setBusy(false); setError(upError.message); return; }
+      fd.set('storage_path', uploadedPath);
+      fd.set('file_name', file.name);
+      fd.set('file_type', documentExtension(file.name).toUpperCase());
+      fd.set('file_size', String(file.size));
+      if (!String(fd.get('title') ?? '').trim())
+        fd.set('title', file.name.replace(/\.[A-Za-z0-9]+$/, ''));
+    }
+    const res: any = await saveDocument(fd);
+    if (res?.error) {
+      // Don't orphan the just-uploaded object if metadata saving failed.
+      if (uploadedPath) { try { await removeDocumentFile(uploadedPath); } catch {} }
+      setBusy(false); setError(res.error); return;
+    }
+    // Replaced an earlier upload: remove the old object (best effort).
+    if (uploadedPath && doc?.storage_path && doc.storage_path !== uploadedPath) {
+      try { await removeDocumentFile(doc.storage_path); } catch {}
+    }
+    setBusy(false); setOpen(false); router.refresh();
+  }
+
   return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
     {doc && <input type="hidden" name="id" value={doc.id} />}
     <div className="sm:col-span-2"><label className={label}>{t.documentTitle} *</label>
-      <input name="title" required minLength={2} defaultValue={doc?.title ?? ''} className={input} /></div>
+      <input name="title" required minLength={2} value={title}
+        onChange={e => setTitle(e.target.value)} className={input} /></div>
     <div><label className={label}>{t.documentCategory}</label>
       <select name="category" defaultValue={doc?.category ?? 'other'} className={input}>
         {DOC_CATEGORIES.map(c => <option key={c} value={c}>{(t as any)[`doc_${c}`]}</option>)}
@@ -639,20 +685,67 @@ export function DocumentForm({ locale, projects, clients, document: doc }:
         <option value="">—</option>
         {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select></div>
+    <div className="sm:col-span-2"><label className={label}>
+      {doc?.storage_path ? t.replaceFile : t.uploadFile}</label>
+      <input name="file" type="file" accept={DOCUMENT_ACCEPT} className={input}
+        onChange={e => {
+          const f = e.currentTarget.files?.[0];
+          if (f && !title.trim()) setTitle(f.name.replace(/\.[A-Za-z0-9]+$/, ''));
+        }} />
+      <p className="mt-1 text-xs text-muted">
+        {doc?.storage_path ? `${t.uploadedFile}: ${doc.file_name ?? ''} · ` : ''}{t.uploadFileHint}</p></div>
     <div className="sm:col-span-2"><label className={label}>{t.fileUrl}</label>
       <input name="file_url" type="url" dir="ltr" placeholder="https://…"
         defaultValue={doc?.file_url ?? ''} className={input} />
       <p className="mt-1 text-xs text-muted">{t.fileUrlHint}</p></div>
-    <div><label className={label}>{t.fileName}</label>
-      <input name="file_name" defaultValue={doc?.file_name ?? ''} className={input} /></div>
-    <div><label className={label}>{t.fileType}</label>
-      <input name="file_type" placeholder="PDF" defaultValue={doc?.file_type ?? ''} className={input} /></div>
-    <div><label className={label}>{t.fileSize}</label>
-      <input name="file_size" type="number" min="0" step="1" defaultValue={doc?.file_size ?? ''} className={input} /></div>
+    {!doc?.storage_path && <>
+      <div><label className={label}>{t.fileName}</label>
+        <input name="file_name" defaultValue={doc?.file_name ?? ''} className={input} /></div>
+      <div><label className={label}>{t.fileType}</label>
+        <input name="file_type" placeholder="PDF" defaultValue={doc?.file_type ?? ''} className={input} /></div>
+      <div><label className={label}>{t.fileSize}</label>
+        <input name="file_size" type="number" min="0" step="1" defaultValue={doc?.file_size ?? ''} className={input} /></div>
+    </>}
     <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
       <textarea name="notes" rows={2} defaultValue={doc?.notes ?? ''} className={input} /></div>
-    {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
+    {errBox(error)}
+    <div className="flex gap-2 sm:col-span-2">
+      <button disabled={busy} className={btn}>{busy ? t.uploading : t.save}</button>
+      <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button>
+    </div>
   </form>;
+}
+
+export function DocumentDownloadButton({ locale, id }:
+  { locale: Locale; id: string }) {
+  const t = dict[locale];
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  return <span className="flex items-center gap-2">
+    <button disabled={busy} className={btnGhost} onClick={async () => {
+      setBusy(true); setError('');
+      const res: any = await getDocumentDownloadUrl(id);
+      setBusy(false);
+      if (res?.error) setError(res.error);
+      else if (res?.url) window.open(res.url, '_blank', 'noopener');
+    }}>{t.downloadFile}</button>
+    {error && <span className="text-sm text-red-700">{error}</span>}
+  </span>;
+}
+
+export function ArchiveDocumentButton({ locale, id }:
+  { locale: Locale; id: string }) {
+  const t = dict[locale]; const router = useRouter();
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  return <span className="flex items-center gap-2">
+    <button disabled={busy} className={btnGhost} onClick={async () => {
+      setBusy(true); setError('');
+      const res: any = await archiveDocument(id);
+      setBusy(false);
+      if (res?.error) setError(res.error);
+      else { if (res?.warning) setError(res.warning); router.refresh(); }
+    }}>{t.archive}</button>
+    {error && <span className="text-sm text-red-700">{error}</span>}
+  </span>;
 }
 
 export function ArchivePeopleButton({ locale, table, id }:
