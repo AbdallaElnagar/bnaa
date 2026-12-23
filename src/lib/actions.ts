@@ -195,6 +195,20 @@ export async function archiveProject(id: string) {
   return { ok: true };
 }
 
+// Archive is soft (status + deleted_at); restore clears both so a project
+// archived by mistake (pilot: Sohag) comes back fully, data untouched.
+export async function restoreProject(id: string) {
+  const { supabase, orgId } = await orgContext();
+  if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  const { data, error } = await supabase.from('projects')
+    .update({ status: 'active', deleted_at: null })
+    .eq('id', id).eq('organization_id', orgId).eq('status', 'archived').select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
+  revalidatePath('/projects'); revalidatePath('/dashboard');
+  return { ok: true };
+}
+
 export async function savePhase(fd: FormData) {
   const { supabase, user, orgId } = await orgContext();
   const schema = z.object({
@@ -365,6 +379,17 @@ export async function archiveContract(table: string, id: string, contractId?: st
   if (noRows(data)) return { error: NOT_FOUND };
   revalidatePath('/contracts'); revalidatePath('/dashboard');
   if (contractId) revalidatePath(`/contracts/${contractId}`);
+  return { ok: true };
+}
+export async function restoreContract(id: string) {
+  const { supabase, orgId } = await orgContext();
+  if (!isUuid(id)) return { error: 'invalid' };
+  const { data, error } = await supabase.from('contracts')
+    .update({ status: 'active', deleted_at: null })
+    .eq('id', id).eq('organization_id', orgId).eq('status', 'archived').select('id');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
+  revalidatePath('/contracts'); revalidatePath('/dashboard');
   return { ok: true };
 }
 export async function saveContractItem(fd: FormData) {

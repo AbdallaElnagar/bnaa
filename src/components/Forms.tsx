@@ -2,9 +2,9 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { dict, type Locale } from '@/lib/i18n';
-import { saveProject, archiveProject, savePhase, saveTask, setTaskStatus, saveExpense, saveRevenue, saveCategory, archiveFinance } from '@/lib/actions';
+import { saveProject, archiveProject, restoreProject, savePhase, saveTask, setTaskStatus, saveExpense, saveRevenue, saveCategory, archiveFinance } from '@/lib/actions';
 import { saveContract, saveContractItem, saveClaim, setClaimStatus,
-  savePriceDifference, archiveContract } from '@/lib/actions';
+  savePriceDifference, archiveContract, restoreContract } from '@/lib/actions';
 import { saveSupplier, savePurchaseOrder, setPOStatus, savePOItem,
   archiveProcurement, saveInventoryItem, saveStockMovement } from '@/lib/actions';
 import { saveClient, saveEmployee, markAttendance, saveDocument,
@@ -70,7 +70,15 @@ export function ProjectForm({ locale, project, clients = [] }: { locale: Locale;
 
 export function ArchiveButton({ locale, id }: { locale: Locale; id: string }) {
   const t = dict[locale]; const router = useRouter();
-  return <button className={btnGhost} onClick={async () => { await archiveProject(id); router.refresh(); }}>{t.archive}</button>;
+  return <button className={btnGhost} onClick={async () => {
+    if (!window.confirm(t.confirmArchive)) return;
+    await archiveProject(id); router.refresh();
+  }}>{t.archive}</button>;
+}
+
+export function RestoreProjectButton({ locale, id }: { locale: Locale; id: string }) {
+  const t = dict[locale]; const router = useRouter();
+  return <button className={btn} onClick={async () => { await restoreProject(id); router.refresh(); }}>{t.restore}</button>;
 }
 
 export function PhaseForm({ locale, projectId }: { locale: Locale; projectId: string }) {
@@ -207,7 +215,7 @@ export function FinanceForm({ locale, kind, projects, categories, record, fixedP
 
 export function ArchiveFinanceButton({ locale, table, id }: { locale: Locale; table: string; id: string }) {
   const t = dict[locale]; const router = useRouter();
-  return <button className={btnGhost} onClick={async () => { await archiveFinance(table, id); router.refresh(); }}>{t.archive}</button>;
+  return <button className={btnGhost} onClick={async () => { if (!window.confirm(t.confirmArchive)) return; await archiveFinance(table, id); router.refresh(); }}>{t.archive}</button>;
 }
 
 // --- Contracts & Claims (Phase 4) ---
@@ -395,7 +403,15 @@ export function ArchiveContractButton({ locale, table, id, contractId }:
   { locale: Locale; table: string; id: string; contractId?: string }) {
   const t = dict[locale]; const router = useRouter();
   return <button className={btnGhost}
-    onClick={async () => { await archiveContract(table, id, contractId); router.refresh(); }}>{t.archive}</button>;
+    onClick={async () => {
+      if (!window.confirm(t.confirmArchive)) return;
+      await archiveContract(table, id, contractId); router.refresh();
+    }}>{t.archive}</button>;
+}
+
+export function RestoreContractButton({ locale, id }: { locale: Locale; id: string }) {
+  const t = dict[locale]; const router = useRouter();
+  return <button className={btn} onClick={async () => { await restoreContract(id); router.refresh(); }}>{t.restore}</button>;
 }
 
 // --- Procurement & Inventory (Phase 5) ---
@@ -549,7 +565,7 @@ export function ArchiveProcurementButton({ locale, table, id, poId }:
   { locale: Locale; table: string; id: string; poId?: string }) {
   const t = dict[locale]; const router = useRouter();
   return <button className={btnGhost}
-    onClick={async () => { await archiveProcurement(table, id, poId); router.refresh(); }}>{t.archive}</button>;
+    onClick={async () => { if (!window.confirm(t.confirmArchive)) return; await archiveProcurement(table, id, poId); router.refresh(); }}>{t.archive}</button>;
 }
 
 // --- Clients, Employees, Documents (Phase 6) ---
@@ -745,6 +761,7 @@ export function ArchiveDocumentButton({ locale, id }:
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   return <span className="flex items-center gap-2">
     <button disabled={busy} className={btnGhost} onClick={async () => {
+      if (!window.confirm(t.confirmArchive)) return;
       setBusy(true); setError('');
       const res: any = await archiveDocument(id);
       setBusy(false);
@@ -759,7 +776,7 @@ export function ArchivePeopleButton({ locale, table, id }:
   { locale: Locale; table: string; id: string }) {
   const t = dict[locale]; const router = useRouter();
   return <button className={btnGhost}
-    onClick={async () => { await archivePeople(table, id); router.refresh(); }}>{t.archive}</button>;
+    onClick={async () => { if (!window.confirm(t.confirmArchive)) return; await archivePeople(table, id); router.refresh(); }}>{t.archive}</button>;
 }
 
 export function ChoosePlanForm({ locale, planKey, disabled, priceMonthly, priceAnnual }:
@@ -866,7 +883,7 @@ export function MemberActions({ locale, memberId, roleKey, canGrantOwner, isSelf
     <button disabled={busy || role === roleKey} className={btnGhost}
       onClick={() => run(() => changeMemberRole(memberId, role))}>{t.changeRole}</button>
     {!isSelf && <button disabled={busy} className={btnGhost}
-      onClick={() => run(() => removeMember(memberId))}>{t.removeMember}</button>}
+      onClick={() => { if (window.confirm(t.confirmArchive)) run(() => removeMember(memberId)); }}>{t.removeMember}</button>}
     {error && <span className="text-sm text-red-700">{error}</span>}
   </div>;
 }
@@ -875,6 +892,7 @@ export function RevokeInviteButton({ locale, id }: { locale: Locale; id: string 
   const t = dict[locale]; const router = useRouter(); const [error, setError] = useState('');
   return <span className="flex items-center gap-2">
     <button className={btnGhost} onClick={async () => {
+      if (!window.confirm(t.confirmArchive)) return;
       const res: any = await revokeInvite(id);
       if (res?.error) setError(res.error); else router.refresh();
     }}>{t.revoke}</button>
