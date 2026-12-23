@@ -66,7 +66,7 @@ export function loadMigrations(): Migration[] {
     });
 }
 
-const SKIP_DIRS = new Set(['node_modules', '.next', '.git', '.vercel']);
+const SKIP_DIRS = new Set(['node_modules', '.next', '.git', '.vercel', 'target', 'dist']);
 const BINARY_EXT = /\.(png|jpe?g|webp|gif|ico|pdf|woff2?|ttf|eot|zip|gz|mp4|mp3)$/i;
 
 // Every text file that would be committed, relative to the app root.

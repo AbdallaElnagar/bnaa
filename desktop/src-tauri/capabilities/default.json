@@ -1,0 +1,1 @@
+{"$schema":"../gen/schemas/desktop-schema.json","description":"Phase 0: core window permissions only. No filesystem, shell, or network access from the webview.","identifier":"default","permissions":["core:default"],"windows":["main"]}

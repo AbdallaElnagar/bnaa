@@ -1,0 +1,10 @@
+[package]
+name = "benaa-local-db"
+version = "0.1.0"
+edition = "2021"
+description = "Benaa desktop encrypted local database (SQLCipher) — Phase 0 proof"
+license = "UNLICENSED"
+
+[dependencies]
+# Vendored SQLCipher + OpenSSL so the Windows build needs no system crypto libs.
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }

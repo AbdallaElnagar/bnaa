@@ -31,3 +31,10 @@ yarn-error.log*
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts
+
+# Desktop (Tauri)
+/desktop/node_modules/
+/desktop/dist/
+/desktop/src-tauri/target/
+/desktop/crates/*/target/
+/desktop/src-tauri/gen/
