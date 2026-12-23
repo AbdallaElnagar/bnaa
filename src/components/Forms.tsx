@@ -8,7 +8,7 @@ import { saveContract, saveContractItem, saveClaim, setClaimStatus,
 import { saveSupplier, savePurchaseOrder, setPOStatus, savePOItem,
   archiveProcurement, saveInventoryItem, saveStockMovement } from '@/lib/actions';
 import { saveClient, saveEmployee, markAttendance, saveDocument,
-  archivePeople, choosePlan, createInvite, revokeInvite,
+  archivePeople, choosePlan, cancelSubscription, createInvite, revokeInvite,
   changeMemberRole, removeMember, acceptInvite,
   getDocumentDownloadUrl, archiveDocument, removeDocumentFile } from '@/lib/actions';
 import { createClient } from '@/lib/supabase/client';
@@ -94,6 +94,23 @@ export function ArchiveButton({ locale, id }: { locale: Locale; id: string }) {
     if (!window.confirm(t.confirmArchive)) return;
     await archiveProject(id); router.refresh();
   }}>{t.archive}</button>;
+}
+
+export function CancelSubscriptionButton({ locale }: { locale: Locale }) {
+  const t = dict[locale]; const router = useRouter();
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  return <div className="mt-2">
+    <button type="button" disabled={busy}
+      className="rounded-lg border border-red-300 px-3 py-1.5 text-sm text-red-700 disabled:opacity-60"
+      onClick={async () => {
+        if (!window.confirm(t.confirmCancelSubscription)) return;
+        setBusy(true); setError('');
+        const res = await cancelSubscription();
+        setBusy(false);
+        if (res && 'error' in res) setError(res.error); else router.refresh();
+      }}>{t.cancelSubscription}</button>
+    {error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+  </div>;
 }
 
 export function RestoreProjectButton({ locale, id }: { locale: Locale; id: string }) {
@@ -893,7 +910,7 @@ export function MemberActions({ locale, memberId, roleKey, canGrantOwner, isSelf
   async function run(fn: () => Promise<any>) {
     setBusy(true); setError('');
     const res = await fn(); setBusy(false);
-    if (res?.error) setError(res.error); else router.refresh();
+    if (res && 'error' in res) setError(res.error); else router.refresh();
   }
   return <div className="flex flex-wrap items-center gap-2">
     <select value={role} onChange={e => setRole(e.target.value)} className={`${input} w-auto`}>
@@ -914,7 +931,7 @@ export function RevokeInviteButton({ locale, id }: { locale: Locale; id: string 
     <button className={btnGhost} onClick={async () => {
       if (!window.confirm(t.confirmArchive)) return;
       const res: any = await revokeInvite(id);
-      if (res?.error) setError(res.error); else router.refresh();
+      if (res && 'error' in res) setError(res.error); else router.refresh();
     }}>{t.revoke}</button>
     {error && <span className="text-sm text-red-700">{error}</span>}
   </span>;
