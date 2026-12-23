@@ -12,6 +12,7 @@ import { computeClaimTotals } from '@/lib/claims';
 import { sendInviteEmail } from '@/lib/email';
 import { checkRateLimit, rateLimitMessage } from '@/lib/rate-limit';
 import { genericError, logInfo, logWarn, auditLog } from '@/lib/logger';
+import { moneyStr, qtyStr, percentStr, indexStr } from '@/lib/amount-schemas';
 
 const opt = (max = 500) => z.string().trim().max(max).optional().transform(v => v || null);
 // V-16: optional foreign keys must be real UUIDs (or empty), never arbitrary
@@ -325,12 +326,6 @@ export async function saveCategory(fd: FormData) {
 }
 
 // --- Contracts & Claims (Phase 4) ---
-const moneyStr = z.string().trim().regex(/^\d+(\.\d{1,2})?$/, 'invalid amount').default('0');
-const qtyStr = z.string().trim().regex(/^\d+(\.\d{1,3})?$/, 'invalid quantity').default('0');
-const percentStr = z.string().trim().regex(/^\d+(\.\d{1,2})?$/, 'invalid percent')
-  .refine(v => Number(v) <= 100, 'percent > 100').default('0');
-const indexStr = z.string().trim().regex(/^\d+(\.\d{1,4})?$/, 'invalid index')
-  .refine(v => Number(v) > 0, 'index must be > 0');
 const contractSchema = z.object({
   id: z.string().uuid().optional(),
   project_id: optUuid,
