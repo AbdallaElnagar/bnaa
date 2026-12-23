@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { dict, type Locale } from '@/lib/i18n';
 import { saveProject, archiveProject, restoreProject, savePhase, saveTask, setTaskStatus, saveExpense, saveRevenue, saveCategory, archiveFinance } from '@/lib/actions';
@@ -21,8 +21,8 @@ import { qtyMilli, percentBp, indexScaled, lineAmountCents, percentOfCents,
 
 const input = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand bg-white';
 const label = 'mb-1 block text-xs font-semibold text-muted';
-const btn = 'rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-60';
-const btnGhost = 'rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-navy hover:bg-slate-50';
+const btn = 'h-fit shrink-0 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-60';
+const btnGhost = 'h-fit shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-navy hover:bg-slate-50';
 
 function useSubmit(action: (fd: FormData) => Promise<any>, onDone?: () => void) {
   const router = useRouter(); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
@@ -35,11 +35,31 @@ function useSubmit(action: (fd: FormData) => Promise<any>, onDone?: () => void) 
   return { submit, error, busy };
 }
 
+// Edit/create forms open as a full-width modal dialog instead of expanding
+// inside the narrow card that holds the Edit button (which squeezed fields,
+// truncated labels and stretched sibling buttons like Archive).
+function FormModal({ onClose, wide, children }: {
+  onClose: () => void; wide?: boolean; children: React.ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => { document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = ''; };
+  }, [onClose]);
+  return <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy/60 p-3 sm:items-center sm:p-6"
+      role="dialog" aria-modal="true" onClick={onClose}>
+    <div className={`w-full ${wide ? 'max-w-3xl' : 'max-w-2xl'}`} onClick={e => e.stopPropagation()}>
+      {children}
+    </div>
+  </div>;
+}
+
 export function ProjectForm({ locale, project, clients = [] }: { locale: Locale; project?: any; clients?: Opt[] }) {
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveProject, () => setOpen(false));
   if (!open) return <button className={project ? btnGhost : btn} onClick={() => setOpen(true)}>{project ? t.edit : t.newProject}</button>;
-  return <form onSubmit={submit} className="mb-6 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {project && <input type="hidden" name="id" value={project.id} />}
     <div><label className={label}>{t.projectName} *</label><input name="name" required minLength={2} defaultValue={project?.name ?? ''} className={input} /></div>
     <div><label className={label}>{t.code}</label><input name="code" defaultValue={project?.code ?? ''} className={input} /></div>
@@ -65,7 +85,7 @@ export function ProjectForm({ locale, project, clients = [] }: { locale: Locale;
       <button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button>
     </div>
-  </form>;
+  </form></FormModal>;
 }
 
 export function ArchiveButton({ locale, id }: { locale: Locale; id: string }) {
@@ -85,7 +105,7 @@ export function PhaseForm({ locale, projectId }: { locale: Locale; projectId: st
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(savePhase, () => setOpen(false));
   if (!open) return <button className={btn} onClick={() => setOpen(true)}>{t.newPhase}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     <input type="hidden" name="project_id" value={projectId} />
     <div><label className={label}>{t.phaseName} *</label><input name="name" required minLength={2} className={input} /></div>
     <div><label className={label}>{t.status}</label>
@@ -97,7 +117,7 @@ export function PhaseForm({ locale, projectId }: { locale: Locale; projectId: st
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
     <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
-  </form>;
+  </form></FormModal>;
 }
 
 type Opt = { id: string; name: string };
@@ -107,7 +127,7 @@ export function TaskForm({ locale, projects, phases, members, task, fixedProject
   const [projectId, setProjectId] = useState(task?.project_id ?? fixedProjectId ?? projects[0]?.id ?? '');
   const { submit, error, busy } = useSubmit(saveTask, () => setOpen(false));
   if (!open) return <button className={task ? btnGhost : btn} onClick={() => setOpen(true)}>{task ? t.edit : t.newTask}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {task && <input type="hidden" name="id" value={task.id} />}
     <div className="sm:col-span-2"><label className={label}>{t.taskTitle} *</label><input name="title" required minLength={2} defaultValue={task?.title ?? ''} className={input} /></div>
     <div><label className={label}>{t.project}</label>
@@ -138,7 +158,7 @@ export function TaskForm({ locale, projects, phases, members, task, fixedProject
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
     <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
-  </form>;
+  </form></FormModal>;
 }
 
 export function TaskStatusSelect({ locale, id, status }: { locale: Locale; id: string; status: string }) {
@@ -154,7 +174,7 @@ export function CategoryForm({ locale }: { locale: Locale }) {
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveCategory, () => setOpen(false));
   if (!open) return <button className={btnGhost} onClick={() => setOpen(true)}>{t.newCategory}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     <div><label className={label}>{t.categoryName} *</label><input name="name" required minLength={2} className={input} /></div>
     <div><label className={label}>{t.categoryType}</label>
       <select name="type" className={input}>
@@ -163,7 +183,7 @@ export function CategoryForm({ locale }: { locale: Locale }) {
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
     <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
-  </form>;
+  </form></FormModal>;
 }
 
 export function FinanceForm({ locale, kind, projects, categories, record, fixedProjectId }:
@@ -175,7 +195,7 @@ export function FinanceForm({ locale, kind, projects, categories, record, fixedP
   const dateKey = kind === 'expense' ? 'expense_date' : 'revenue_date';
   if (!open) return <button className={record ? btnGhost : btn} onClick={() => setOpen(true)}>
     {record ? t.edit : kind === 'expense' ? t.newExpense : t.newRevenue}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {record && <input type="hidden" name="id" value={record.id} />}
     <div><label className={label}>{t.amount} *</label>
       <input name="amount" type="number" min="0.01" step="0.01" required defaultValue={record?.amount ?? ''} className={input} /></div>
@@ -210,7 +230,7 @@ export function FinanceForm({ locale, kind, projects, categories, record, fixedP
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
     <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
-  </form>;
+  </form></FormModal>;
 }
 
 export function ArchiveFinanceButton({ locale, table, id }: { locale: Locale; table: string; id: string }) {
@@ -225,7 +245,7 @@ export function ContractForm({ locale, projects, contract }:
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveContract, () => setOpen(false));
   if (!open) return <button className={contract ? btnGhost : btn} onClick={() => setOpen(true)}>{contract ? t.edit : t.newContract}</button>;
-  return <form onSubmit={submit} className="mb-6 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {contract && <input type="hidden" name="id" value={contract.id} />}
     <div className="sm:col-span-2"><label className={label}>{t.contractTitle} *</label>
       <input name="title" required minLength={2} defaultValue={contract?.title ?? ''} className={input} /></div>
@@ -257,7 +277,7 @@ export function ContractForm({ locale, projects, contract }:
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
     <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
-  </form>;
+  </form></FormModal>;
 }
 
 export function ContractItemForm({ locale, contractId, item }:
@@ -265,7 +285,7 @@ export function ContractItemForm({ locale, contractId, item }:
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveContractItem, () => setOpen(false));
   if (!open) return <button className={item ? btnGhost : btn} onClick={() => setOpen(true)}>{item ? t.edit : t.newItem}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     <input type="hidden" name="contract_id" value={contractId} />
     {item && <input type="hidden" name="id" value={item.id} />}
     <div><label className={label}>{t.itemCode}</label>
@@ -281,7 +301,7 @@ export function ContractItemForm({ locale, contractId, item }:
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
     <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
-  </form>;
+  </form></FormModal>;
 }
 
 export function ClaimForm({ locale, contract, items, previous, nextNumber }:
@@ -296,7 +316,7 @@ export function ClaimForm({ locale, contract, items, previous, nextNumber }:
   const advance = percentOfCents(gross, percentBp(contract.advance_percent));
   const net = gross - retention - advance - toCents(deductions || '0');
   const money = (c: bigint) => `${formatCents(c, locale)} ${t.egp}`;
-  return <form onSubmit={submit} className="mb-6 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal wide onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     <input type="hidden" name="contract_id" value={contract.id} />
     <div><label className={label}>{t.claimNumber} *</label>
       <input name="claim_number" type="number" min="1" required defaultValue={nextNumber} className={input} /></div>
@@ -336,7 +356,7 @@ export function ClaimForm({ locale, contract, items, previous, nextNumber }:
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
     <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
-  </form>;
+  </form></FormModal>;
 }
 
 export function ClaimStatusSelect({ locale, id, status, contractId }:
@@ -364,7 +384,7 @@ export function PriceDifferenceForm({ locale, contractId, claims }:
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setF(v => ({ ...v, [k]: e.target.value }));
   const amount = priceDifferenceCents(qtyMilli(f.quantity), toCents(f.unit_price),
     percentBp(f.weight_percent), indexScaled(f.base_index), indexScaled(f.current_index));
-  return <form onSubmit={submit} className="mb-6 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     <input type="hidden" name="contract_id" value={contractId} />
     <div className="sm:col-span-2"><label className={label}>{t.itemDescription} *</label>
       <input name="item_description" required minLength={2} className={input} /></div>
@@ -396,7 +416,7 @@ export function PriceDifferenceForm({ locale, contractId, claims }:
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
     <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>
-  </form>;
+  </form></FormModal>;
 }
 
 export function ArchiveContractButton({ locale, table, id, contractId }:
@@ -425,7 +445,7 @@ export function SupplierForm({ locale, supplier }: { locale: Locale; supplier?: 
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveSupplier, () => setOpen(false));
   if (!open) return <button className={supplier ? btnGhost : btn} onClick={() => setOpen(true)}>{supplier ? t.edit : t.newSupplier}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {supplier && <input type="hidden" name="id" value={supplier.id} />}
     <div><label className={label}>{t.supplierName} *</label>
       <input name="name" required minLength={2} defaultValue={supplier?.name ?? ''} className={input} /></div>
@@ -440,7 +460,7 @@ export function SupplierForm({ locale, supplier }: { locale: Locale; supplier?: 
     <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
       <textarea name="notes" rows={2} defaultValue={supplier?.notes ?? ''} className={input} /></div>
     {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
-  </form>;
+  </form></FormModal>;
 }
 
 export function PurchaseOrderForm({ locale, suppliers, projects, po }:
@@ -448,7 +468,7 @@ export function PurchaseOrderForm({ locale, suppliers, projects, po }:
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(savePurchaseOrder, () => setOpen(false));
   if (!open) return <button className={po ? btnGhost : btn} onClick={() => setOpen(true)}>{po ? t.edit : t.newPO}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {po && <input type="hidden" name="id" value={po.id} />}
     <div><label className={label}>{t.supplier} *</label>
       <select name="supplier_id" required defaultValue={po?.supplier_id ?? ''} className={input}>
@@ -473,7 +493,7 @@ export function PurchaseOrderForm({ locale, suppliers, projects, po }:
     <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
       <textarea name="notes" rows={2} defaultValue={po?.notes ?? ''} className={input} /></div>
     {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
-  </form>;
+  </form></FormModal>;
 }
 
 export function POStatusSelect({ locale, id, status }: { locale: Locale; id: string; status: string }) {
@@ -488,7 +508,7 @@ export function POItemForm({ locale, poId, item }: { locale: Locale; poId: strin
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(savePOItem, () => setOpen(false));
   if (!open) return <button className={item ? btnGhost : btn} onClick={() => setOpen(true)}>{item ? t.edit : t.newPOItem}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     <input type="hidden" name="purchase_order_id" value={poId} />
     {item && <input type="hidden" name="id" value={item.id} />}
     <div className="sm:col-span-2"><label className={label}>{t.itemName} *</label>
@@ -500,14 +520,14 @@ export function POItemForm({ locale, poId, item }: { locale: Locale; poId: strin
     <div><label className={label}>{t.unitPrice} ({t.egp})</label>
       <input name="unit_price" type="number" min="0" step="0.01" defaultValue={item?.unit_price ?? ''} className={input} /></div>
     {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
-  </form>;
+  </form></FormModal>;
 }
 
 export function InventoryItemForm({ locale, item }: { locale: Locale; item?: any }) {
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveInventoryItem, () => setOpen(false));
   if (!open) return <button className={item ? btnGhost : btn} onClick={() => setOpen(true)}>{item ? t.edit : t.newInventoryItem}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {item && <input type="hidden" name="id" value={item.id} />}
     <div><label className={label}>{t.itemName} *</label>
       <input name="name" required minLength={2} defaultValue={item?.name ?? ''} className={input} /></div>
@@ -526,7 +546,7 @@ export function InventoryItemForm({ locale, item }: { locale: Locale; item?: any
     <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
       <textarea name="notes" rows={2} defaultValue={item?.notes ?? ''} className={input} /></div>
     {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
-  </form>;
+  </form></FormModal>;
 }
 
 export function StockMovementForm({ locale, items, projects, fixedItemId }:
@@ -534,7 +554,7 @@ export function StockMovementForm({ locale, items, projects, fixedItemId }:
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveStockMovement, () => setOpen(false));
   if (!open) return <button className={btn} onClick={() => setOpen(true)}>{t.newMovement}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     <div><label className={label}>{t.itemName} *</label>
       <select name="inventory_item_id" required defaultValue={fixedItemId ?? ''} className={input}>
         <option value="" disabled>—</option>
@@ -558,7 +578,7 @@ export function StockMovementForm({ locale, items, projects, fixedItemId }:
     <div><label className={label}>{t.reason}</label>
       <input name="reason" className={input} /></div>
     {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
-  </form>;
+  </form></FormModal>;
 }
 
 export function ArchiveProcurementButton({ locale, table, id, poId }:
@@ -573,7 +593,7 @@ export function ClientForm({ locale, client }: { locale: Locale; client?: any })
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveClient, () => setOpen(false));
   if (!open) return <button className={client ? btnGhost : btn} onClick={() => setOpen(true)}>{client ? t.edit : t.newClient}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {client && <input type="hidden" name="id" value={client.id} />}
     <div><label className={label}>{t.clientName} *</label>
       <input name="name" required minLength={2} defaultValue={client?.name ?? ''} className={input} /></div>
@@ -588,14 +608,14 @@ export function ClientForm({ locale, client }: { locale: Locale; client?: any })
     <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
       <textarea name="notes" rows={2} defaultValue={client?.notes ?? ''} className={input} /></div>
     {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
-  </form>;
+  </form></FormModal>;
 }
 
 export function EmployeeForm({ locale, employee }: { locale: Locale; employee?: any }) {
   const t = dict[locale]; const [open, setOpen] = useState(false);
   const { submit, error, busy } = useSubmit(saveEmployee, () => setOpen(false));
   if (!open) return <button className={employee ? btnGhost : btn} onClick={() => setOpen(true)}>{employee ? t.edit : t.newEmployee}</button>;
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {employee && <input type="hidden" name="id" value={employee.id} />}
     <div><label className={label}>{t.employeeName} *</label>
       <input name="name" required minLength={2} defaultValue={employee?.name ?? ''} className={input} /></div>
@@ -618,7 +638,7 @@ export function EmployeeForm({ locale, employee }: { locale: Locale; employee?: 
     <div className="sm:col-span-2"><label className={label}>{t.notes}</label>
       <textarea name="notes" rows={2} defaultValue={employee?.notes ?? ''} className={input} /></div>
     {errBox(error)}{formBtns(t, busy, () => setOpen(false))}
-  </form>;
+  </form></FormModal>;
 }
 
 export function AttendanceForm({ locale, employeeId, today }:
@@ -689,7 +709,7 @@ export function DocumentForm({ locale, projects, clients, document: doc, orgId }
     setBusy(false); setOpen(false); router.refresh();
   }
 
-  return <form onSubmit={submit} className="mb-4 grid gap-3 rounded-2xl bg-surface p-5 shadow-sm sm:grid-cols-2">
+  return <FormModal onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     {doc && <input type="hidden" name="id" value={doc.id} />}
     <div className="sm:col-span-2"><label className={label}>{t.documentTitle} *</label>
       <input name="title" required minLength={2} value={title}
@@ -736,7 +756,7 @@ export function DocumentForm({ locale, projects, clients, document: doc, orgId }
       <button disabled={busy} className={btn}>{busy ? t.uploading : t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button>
     </div>
-  </form>;
+  </form></FormModal>;
 }
 
 export function DocumentDownloadButton({ locale, id }:
