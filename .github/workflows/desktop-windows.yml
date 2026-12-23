@@ -16,6 +16,11 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/crates/benaa-local-db
+            desktop/src-tauri
       - name: SQLCipher wrong-key gate (benaa-local-db tests)
         working-directory: desktop/crates/benaa-local-db
         run: cargo test
