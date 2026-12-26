@@ -2,8 +2,9 @@ import Link from 'next/link';
 import { Fragment } from 'react';
 import { notFound } from 'next/navigation';
 import Shell from '@/components/Shell';
-import { ContractItemForm, ClaimForm, ClaimStatusSelect,
-  PriceDifferenceForm, ArchiveContractButton } from '@/components/Forms';
+import { ContractItemForm, ClaimForm, ClaimStatusSelect, ArchiveClaimButton,
+  RestoreClaimButton, PriceDifferenceForm, ArchiveContractButton } from '@/components/Forms';
+import { isClaimEditable } from '@/lib/claims';
 import { orgData } from '@/lib/data';
 import { ClaimImport } from '@/components/ClaimImport';
 import { formatCents, formatMoney, toCents } from '@/lib/money';
@@ -18,11 +19,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const { data: contract } = await supabase.from('contracts').select('*')
     .eq('id', id).eq('organization_id', orgId).is('deleted_at', null).single();
   if (!contract) notFound();
-  const [{ data: items }, { data: claims }, { data: diffs }] = await Promise.all([
+  const [{ data: items }, { data: claims }, { data: archivedClaims }, { data: diffs }] = await Promise.all([
     supabase.from('contract_items').select('*').eq('contract_id', id)
       .is('deleted_at', null).order('sort_order').order('created_at'),
     supabase.from('claims').select('*').eq('contract_id', id)
       .is('deleted_at', null).order('claim_number'),
+    supabase.from('claims').select('*').eq('contract_id', id)
+      .not('deleted_at', 'is', null).order('claim_number'),
     supabase.from('price_differences').select('*').eq('contract_id', id)
       .is('deleted_at', null).order('created_at', { ascending: false }),
   ]);
@@ -36,8 +39,19 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     const prev = qtyMilli(previous[ci.contract_item_id] ?? '0') + qtyMilli(ci.quantity_current);
     previous[ci.contract_item_id] = milliToString(prev);
   }
+  const previousExcluding = (claimId: string) => {
+    const out: Record<string, string> = {};
+    for (const ci of claimItems ?? []) {
+      if (ci.claim_id === claimId) continue;
+      out[ci.contract_item_id] = milliToString(
+        qtyMilli(out[ci.contract_item_id] ?? '0') + qtyMilli(ci.quantity_current));
+    }
+    return out;
+  };
   const itemsTotal = (items ?? []).reduce((a: bigint, i: any) => a + toCents(i.amount), BigInt(0));
-  const pdTotal = (diffs ?? []).reduce((a: bigint, d: any) => a + toCents(d.amount), BigInt(0));
+  const archivedClaimIds = new Set((archivedClaims ?? []).map((c: any) => c.id));
+  const activeDiffs = (diffs ?? []).filter((d: any) => !d.claim_id || !archivedClaimIds.has(d.claim_id));
+  const pdTotal = activeDiffs.reduce((a: bigint, d: any) => a + toCents(d.amount), BigInt(0));
   const nextNumber = (claims?.length ? Math.max(...claims.map((c: any) => c.claim_number)) : 0) + 1;
   const money = (v: any) => `${formatMoney(v, locale)} ${t.egp}`;
   const sectionOf = (desc: string) => { const m = /^\[(.+?)\]\s*/.exec(desc ?? ''); return m ? m[1] : ''; };
@@ -181,9 +195,37 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           </details>
           <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
             <ClaimStatusSelect locale={locale} id={cl.id} status={cl.status} contractId={id} />
-            <ArchiveContractButton locale={locale} table="claims" id={cl.id} contractId={id} />
+            {isClaimEditable(cl.status)
+              ? <ClaimForm locale={locale} contract={contract} items={items ?? []}
+                  previous={previousExcluding(cl.id)} nextNumber={cl.claim_number}
+                  claim={cl} claimLines={lines} />
+              : <span className="max-w-72 text-xs text-muted">{locale === 'ar'
+                  ? (cl.status === 'submitted'
+                    ? 'التعديل مقفول وهو مقدم؛ ارفضه ليرجع مسودة وبعدين عدّل.'
+                    : 'المعتمد/المدفوع متجمد ومش قابل للتعديل.')
+                  : (cl.status === 'submitted'
+                    ? 'Editing is locked while submitted; reject it back to draft to edit.'
+                    : 'Approved/paid claims are frozen and cannot be edited.')}</span>}
+            <ArchiveClaimButton locale={locale} id={cl.id} contractId={id}
+              claimNumber={cl.claim_number} />
           </div>
         </div>); })}</div>}
+
+    {!!archivedClaims?.length && <div className="mb-8">
+      <h2 className="mb-3 text-lg font-bold text-navy">
+        {locale === 'ar' ? 'المستخلصات المؤرشفة' : 'Archived claims'}</h2>
+      <p className="mb-3 text-xs text-muted">{locale === 'ar'
+        ? 'المؤرشف مش بيتحسب في الإجماليات، وتقدر تسترجعه في أي وقت.'
+        : 'Archived claims are excluded from totals and can be restored anytime.'}</p>
+      <div className="space-y-3 opacity-80">{archivedClaims.map((cl: any) => (
+        <div key={cl.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface p-4 shadow-sm">
+          <span className="font-bold text-navy">{t.claimNumber} ({cl.claim_number})</span>
+          <span className="text-sm text-muted">{(t as any)[cl.status] ?? cl.status}
+            {cl.period_end ? ` · ${cl.period_end}` : ''}</span>
+          <span className="ms-auto font-bold text-navy">{t.netClaim}: {money(cl.net_amount)}</span>
+          <RestoreClaimButton locale={locale} id={cl.id} contractId={id} />
+        </div>))}</div>
+    </div>}
 
     <div className="mb-4 flex items-center justify-between">
       <h2 className="text-lg font-bold text-navy">{t.contractItems}</h2>
@@ -215,10 +257,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <PriceDifferenceForm locale={locale} contractId={id} claims={claims ?? []} />
     </div>
     <p className="mb-4 text-xs text-muted">{t.pdFormula}</p>
-    {!diffs?.length
+    {!activeDiffs.length
       ? <p className="text-sm text-muted">{t.noPriceDifferences}</p>
       : <div className="space-y-3">
-          {diffs.map((d: any) => (
+          {activeDiffs.map((d: any) => (
             <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface p-4 shadow-sm">
               <div className="min-w-48 flex-1">
                 <div className="font-bold text-navy">{d.item_description} · {d.element_name} {d.weight_percent}%</div>

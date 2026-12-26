@@ -8,7 +8,7 @@ import { qtyMilli, percentBp, indexScaled,
 import { paymobConfigured, createPaymobCheckout } from '@/lib/paymob';
 import { DOCUMENTS_BUCKET, MAX_DOCUMENT_BYTES, isAllowedDocument } from '@/lib/document-files';
 import { notifyUsers, notifyRoles } from '@/lib/notify';
-import { computeClaimTotals } from '@/lib/claims';
+import { computeClaimTotals, canClaimTransition, isClaimEditable } from '@/lib/claims';
 import { sendInviteEmail } from '@/lib/email';
 import { checkRateLimit, rateLimitMessage } from '@/lib/rate-limit';
 import { genericError, logInfo, logWarn, auditLog } from '@/lib/logger';
@@ -39,6 +39,12 @@ const dbErr = (error: unknown) => {
     genericError(error, 'claim_frozen_rejected');
     return { error: 'بنود المستخلص متجمدة لأن حالته مش مسودة. ارفضه لمسودة الأول عشان تعدل. '
       + '(Claim lines are frozen unless the claim is a draft.)' };
+  }
+  if (/approved claims are frozen|paid claims are frozen/.test(msg)) {
+    genericError(error, 'claim_archive_frozen_rejected');
+    return { error: 'المستخلص المعتمد/المدفوع كان متجمد في قاعدة البيانات فالأرشفة اترفضت. '
+      + 'شغّل ملف تحديث قاعدة البيانات رقم 18 مرة واحدة في Supabase، وبعدين أرشف تاني. '
+      + '(Approved/paid claims were frozen in the database; run migration 18 once, then archive again.)' };
   }
   if (/idx_claims_contract_number|duplicate key/.test(msg)) {
     genericError(error, 'duplicate_rejected');
@@ -541,6 +547,123 @@ export async function saveClaim(fd: FormData) {
   revalidatePath(`/contracts/${data.contract_id}`); revalidatePath('/contracts'); revalidatePath('/dashboard');
   return { ok: true };
 }
+
+// Archive/restore a claim in ANY status (owner/admin via claims.approve).
+// Soft archive only flips deleted_at: the row, lines and totals stay intact
+// for restore, and every total/report query already excludes deleted_at.
+// Migration 18 lets the DB guard allow that single-field change even on
+// approved/paid claims while keeping them otherwise frozen.
+async function setClaimArchived(id: string, contractId: string, archived: boolean) {
+  const { supabase, user, orgId, role } = await orgContext();
+  if (!isUuid(id) || !isUuid(contractId)) return { error: 'invalid' };
+  if (!(await hasPermission(supabase, orgId, role, 'claims.approve')))
+    return { error: 'أرشفة المستخلص أو استرجاعه متاحة للمالك/المدير فقط. (Only the owner/admin can archive or restore a claim.)' };
+  const q = supabase.from('claims')
+    .update({ deleted_at: archived ? new Date().toISOString() : null })
+    .eq('id', id).eq('organization_id', orgId).eq('contract_id', contractId);
+  const { data, error } = await (archived ? q.is('deleted_at', null) : q.not('deleted_at', 'is', null)).select('id, claim_number, status');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
+  await auditLog(supabase, { organizationId: orgId, actorId: user.id,
+    action: archived ? 'claim.archived' : 'claim.restored',
+    targetTable: 'claims', targetId: id,
+    metadata: { claim_number: data[0].claim_number, status: data[0].status } });
+  revalidatePath(`/contracts/${contractId}`); revalidatePath('/contracts');
+  revalidatePath('/dashboard'); revalidatePath('/reports');
+  return { ok: true };
+}
+export async function archiveClaim(id: string, contractId: string) {
+  return setClaimArchived(id, contractId, true);
+}
+export async function restoreClaim(id: string, contractId: string) {
+  return setClaimArchived(id, contractId, false);
+}
+
+// Edit a draft/rejected claim: period dates, deductions, notes and item
+// quantities. Approved/paid/submitted claims are locked (submitted must be
+// rejected back to draft first).
+export async function updateClaim(fd: FormData) {
+  const { supabase, orgId } = await orgContext();
+  const schema = z.object({
+    id: z.string().uuid(), contract_id: z.string().uuid(),
+    period_start: optDate, period_end: optDate,
+    deductions: moneyStr, notes: opt(2000),
+  }).refine(d => !d.period_start || !d.period_end || d.period_end >= d.period_start,
+    { message: 'period end before start' });
+  const parsed = schema.safeParse(formObj(fd));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const data = parsed.data;
+  const { data: claim } = await supabase.from('claims').select('*')
+    .eq('id', data.id).eq('organization_id', orgId)
+    .eq('contract_id', data.contract_id).is('deleted_at', null).maybeSingle();
+  if (!claim) return { error: NOT_FOUND };
+  if (!isClaimEditable(claim.status))
+    return { error: `المستخلص حالته «${claim.status}» فمش قابل للتعديل. التعديل للمسودة والمرفوض بس؛ المقدم يترفض لمسودة الأول، والمعتمد/المدفوع متجمد. (Only draft/rejected claims can be edited.)` };
+  const { data: items } = await supabase.from('contract_items').select('*')
+    .eq('contract_id', data.contract_id).eq('organization_id', orgId).is('deleted_at', null);
+  const { data: prev } = await supabase.from('claim_items')
+    .select('contract_item_id, quantity_current, claims!inner(contract_id, deleted_at)')
+    .eq('organization_id', orgId).eq('claims.contract_id', data.contract_id)
+    .neq('claim_id', data.id)
+    .is('deleted_at', null).is('claims.deleted_at', null);
+  const prevMilli = new Map<string, bigint>();
+  for (const r of prev ?? []) prevMilli.set(r.contract_item_id,
+    (prevMilli.get(r.contract_item_id) ?? BigInt(0)) + qtyMilli(r.quantity_current));
+  const lines: any[] = [];
+  for (const item of items ?? []) {
+    const raw = String(fd.get(`qty_${item.id}`) ?? '').trim();
+    if (!raw) continue;
+    if (!/^\d+(\.\d{1,3})?$/.test(raw)) return { error: `invalid quantity for ${item.description}` };
+    const current = qtyMilli(raw);
+    if (current === BigInt(0)) continue;
+    lines.push({ contract_item_id: item.id, quantity_current: milliToString(current),
+      quantity_cumulative: milliToString((prevMilli.get(item.id) ?? BigInt(0)) + current),
+      unit_price: item.unit_price });
+  }
+  if (!lines.length) return { error: 'enter a quantity for at least one item' };
+  const itemById = new Map((items ?? []).map((it: any) => [it.id, it]));
+  const overLines = lines.filter(l =>
+    qtyMilli(l.quantity_cumulative) > qtyMilli(itemById.get(l.contract_item_id)?.quantity ?? '0'));
+  const allowOverBoq = String(fd.get('allow_over_boq') ?? '') === '1' || !!claim.allow_over_boq;
+  if (overLines.length && !allowOverBoq)
+    return { error: 'في بنود تراكميها تجاوز كمية المقايسة، والتعديل ما اتحفظش. علّم على تأكيد التجاوز واحفظ تاني. (Cumulative quantity exceeds the BOQ; confirm the overrun to save.)' };
+  // Flag first so the line guard accepts confirmed over-BOQ quantities.
+  let { error } = await supabase.from('claims')
+    .update({ period_start: data.period_start, period_end: data.period_end,
+      deductions: data.deductions, notes: data.notes, allow_over_boq: allowOverBoq })
+    .eq('id', data.id).eq('organization_id', orgId);
+  if (error && /allow_over_boq/.test(String(error.message ?? ''))) {
+    ({ error } = await supabase.from('claims')
+      .update({ period_start: data.period_start, period_end: data.period_end,
+        deductions: data.deductions, notes: data.notes })
+      .eq('id', data.id).eq('organization_id', orgId));
+  }
+  if (error) return dbErr(error);
+  const { data: existing } = await supabase.from('claim_items').select('*')
+    .eq('claim_id', data.id).eq('organization_id', orgId).is('deleted_at', null);
+  const existingByItem = new Map((existing ?? []).map((r: any) => [r.contract_item_id, r]));
+  const wanted = new Set(lines.map(l => l.contract_item_id));
+  for (const row of existing ?? []) {
+    if (!wanted.has(row.contract_item_id)) {
+      const { error: e } = await supabase.from('claim_items')
+        .update({ deleted_at: new Date().toISOString() }).eq('id', row.id);
+      if (e) return dbErr(e);
+    }
+  }
+  for (const l of lines) {
+    const row = existingByItem.get(l.contract_item_id);
+    const { error: e } = row
+      ? await supabase.from('claim_items').update(l).eq('id', row.id)
+      : await supabase.from('claim_items')
+          .insert({ ...l, organization_id: orgId, claim_id: data.id });
+    if (e) return dbErr(e);
+  }
+  await recomputeClaim(supabase, orgId, data.id);
+  revalidatePath(`/contracts/${data.contract_id}`); revalidatePath('/contracts');
+  revalidatePath('/dashboard'); revalidatePath('/reports');
+  return { ok: true };
+}
+
 export async function setClaimStatus(id: string, status: string, contractId: string) {
   const { supabase, user, orgId, role } = await orgContext();
   const s = z.enum(['draft','submitted','approved','paid','rejected']).safeParse(status);
@@ -549,6 +672,10 @@ export async function setClaimStatus(id: string, status: string, contractId: str
     .select('status, claim_number').eq('id', id).eq('organization_id', orgId)
     .is('deleted_at', null).maybeSingle();
   if (!before) return { error: NOT_FOUND };
+  if (before.status !== s.data && !canClaimTransition(before.status, s.data)) {
+    const ar: Record<string,string> = { draft:'مسودة', submitted:'مقدم', approved:'معتمد', paid:'مدفوع', rejected:'مرفوض' };
+    return { error: `مش ممكن تنقل المستخلص من «${ar[before.status]}» إلى «${ar[s.data]}» مباشرة. الترتيب: مسودة ← مقدم ← معتمد ← مدفوع، والمقدم ممكن يترفض ويرجع مسودة. (Invalid claim transition ${before.status} -> ${s.data}.)` };
+  }
   // V-07: transitions into approved/paid, and any change away from an
   // approved/paid state, require claims.approve (owner/admin by seed).
   const approvalTransition = s.data === 'approved' || s.data === 'paid'

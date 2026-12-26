@@ -20,3 +20,24 @@ export function computeClaimTotals(input: {
   const net = gross - retention - advanceRecovery - deductions + priceDifferencesTotal;
   return { gross, retention, advanceRecovery, deductions, priceDifferencesTotal, net };
 }
+
+export const CLAIM_STATUSES = ['draft','submitted','approved','paid','rejected'] as const;
+export type ClaimStatus = typeof CLAIM_STATUSES[number];
+// Lifecycle: draft -> submitted -> approved -> paid; submitted -> rejected
+// -> draft (edit and resubmit). Approved/paid are financially frozen.
+export const CLAIM_TRANSITIONS: Record<ClaimStatus, ClaimStatus[]> = {
+  draft: ['submitted'],
+  submitted: ['approved', 'rejected'],
+  approved: ['paid'],
+  paid: [],
+  rejected: ['draft'],
+};
+export function canClaimTransition(from: string, to: string): boolean {
+  return (CLAIM_TRANSITIONS[from as ClaimStatus] ?? []).includes(to as ClaimStatus);
+}
+export function nextClaimStatuses(from: string): ClaimStatus[] {
+  return CLAIM_TRANSITIONS[from as ClaimStatus] ?? [];
+}
+export function isClaimEditable(status: string): boolean {
+  return status === 'draft' || status === 'rejected';
+}

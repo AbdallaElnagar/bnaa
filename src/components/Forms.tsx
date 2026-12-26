@@ -3,8 +3,10 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { dict, type Locale } from '@/lib/i18n';
 import { saveProject, archiveProject, restoreProject, savePhase, saveTask, setTaskStatus, saveExpense, saveRevenue, saveCategory, archiveFinance } from '@/lib/actions';
-import { saveContract, saveContractItem, saveClaim, setClaimStatus,
+import { saveContract, saveContractItem, saveClaim, updateClaim, setClaimStatus,
+  archiveClaim, restoreClaim,
   savePriceDifference, archiveContract, restoreContract } from '@/lib/actions';
+import { nextClaimStatuses } from '@/lib/claims';
 import { saveSupplier, savePurchaseOrder, setPOStatus, savePOItem,
   archiveProcurement, saveInventoryItem, saveStockMovement } from '@/lib/actions';
 import { saveClient, saveEmployee, markAttendance, saveDocument,
@@ -321,13 +323,15 @@ export function ContractItemForm({ locale, contractId, item }:
   </form></FormModal>;
 }
 
-export function ClaimForm({ locale, contract, items, previous, nextNumber }:
-  { locale: Locale; contract: any; items: any[]; previous: Record<string, string>; nextNumber: number }) {
+export function ClaimForm({ locale, contract, items, previous, nextNumber, claim, claimLines }:
+  { locale: Locale; contract: any; items: any[]; previous: Record<string, string>; nextNumber: number;
+    claim?: any; claimLines?: any[] }) {
   const t = dict[locale]; const [open, setOpen] = useState(false);
-  const [qtys, setQtys] = useState<Record<string, string>>({});
-  const [deductions, setDeductions] = useState('0');
-  const { submit, error, busy } = useSubmit(saveClaim, () => setOpen(false));
-  if (!open) return <button className={btn} onClick={() => setOpen(true)}>{t.newClaim}</button>;
+  const [qtys, setQtys] = useState<Record<string, string>>(() =>
+    Object.fromEntries((claimLines ?? []).map((l: any) => [l.contract_item_id, String(l.quantity_current)])));
+  const [deductions, setDeductions] = useState(String(claim?.deductions ?? '0'));
+  const { submit, error, busy } = useSubmit(claim ? updateClaim : saveClaim, () => setOpen(false));
+  if (!open) return <button className={claim ? btnGhost : btn} onClick={() => setOpen(true)}>{claim ? t.edit : t.newClaim}</button>;
   const gross = items.reduce((a, it) => a + lineAmountCents(qtyMilli(qtys[it.id] ?? '0'), toCents(it.unit_price)), BigInt(0));
   const retention = percentOfCents(gross, percentBp(contract.retention_percent));
   const advance = percentOfCents(gross, percentBp(contract.advance_percent));
@@ -338,14 +342,18 @@ export function ClaimForm({ locale, contract, items, previous, nextNumber }:
     && qtyMilli(qtys[it.id] ?? '0') > BigInt(0));
   return <FormModal wide onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     <input type="hidden" name="contract_id" value={contract.id} />
+    {claim && <input type="hidden" name="id" value={claim.id} />}
     <div><label className={label}>{t.claimNumber} *</label>
-      <input name="claim_number" type="number" min="1" required defaultValue={nextNumber} className={input} /></div>
+      <input name="claim_number" type="number" min="1" required readOnly={!!claim}
+        defaultValue={claim?.claim_number ?? nextNumber} className={input} /></div>
     <div><label className={label}>{t.status}</label>
-      <select name="status" className={input}>
-        {(['draft','submitted','approved','paid','rejected'] as const).map(s => <option key={s} value={s}>{t[s as keyof typeof t] ?? s}</option>)}
-      </select></div>
-    <div><label className={label}>{t.periodStart}</label><input name="period_start" type="date" className={input} /></div>
-    <div><label className={label}>{t.periodEnd}</label><input name="period_end" type="date" className={input} /></div>
+      <input readOnly className={input}
+        value={claim ? ((t as any)[claim.status] ?? claim.status)
+          : (locale === 'ar' ? 'مسودة (جديد)' : 'Draft (new)')} /></div>
+    <div><label className={label}>{t.periodStart}</label>
+      <input name="period_start" type="date" defaultValue={claim?.period_start ?? ''} className={input} /></div>
+    <div><label className={label}>{t.periodEnd}</label>
+      <input name="period_end" type="date" defaultValue={claim?.period_end ?? ''} className={input} /></div>
     <div className="sm:col-span-2 space-y-2">
       {items.map(it => (
         <div key={it.id} className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 p-3">
@@ -364,7 +372,8 @@ export function ClaimForm({ locale, contract, items, previous, nextNumber }:
     <div><label className={label}>{t.deductions} ({t.egp})</label>
       <input name="deductions" type="number" min="0" step="0.01" value={deductions}
         onChange={e => setDeductions(e.target.value)} className={input} /></div>
-    <div><label className={label}>{t.notes}</label><input name="notes" className={input} /></div>
+    <div><label className={label}>{t.notes}</label>
+      <input name="notes" defaultValue={claim?.notes ?? ''} className={input} /></div>
     <div className="rounded-xl bg-slate-50 p-4 text-sm sm:col-span-2">
       <div className="flex justify-between"><span>{t.gross}</span><b>{money(gross)}</b></div>
       <div className="flex justify-between"><span>{t.retentionAmount} ({contract.retention_percent}%)</span><b>-{money(retention)}</b></div>
@@ -389,15 +398,54 @@ export function ClaimStatusSelect({ locale, id, status, contractId }:
   { locale: Locale; id: string; status: string; contractId: string }) {
   const t = dict[locale]; const router = useRouter();
   const [error, setError] = useState('');
+  const next = nextClaimStatuses(status);
+  if (!next.length) return <span className="inline-flex flex-col gap-1">
+    <span className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-semibold text-navy">
+      {(t as any)[status] ?? status}</span>
+    <span className="max-w-56 text-xs text-muted">{locale === 'ar'
+      ? 'المدفوع نهائي، مفيش حالة بعده.' : 'Paid is final.'}</span>
+  </span>;
   return <span className="inline-flex flex-col gap-1">
     <select value={status} className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
+      aria-label={t.status}
       onChange={async e => {
         const res: any = await setClaimStatus(id, e.target.value, contractId);
         setError(res?.error ?? ''); router.refresh();
       }}>
-      {(['draft','submitted','approved','paid','rejected'] as const).map(s => <option key={s} value={s}>{t[s as keyof typeof t] ?? s}</option>)}
+      <option value={status}>{(t as any)[status] ?? status}</option>
+      {next.map(s => <option key={s} value={s}>{(t as any)[s] ?? s}</option>)}
     </select>
     {error && <span className="max-w-56 text-xs text-red-700">{error}</span>}
+  </span>;
+}
+
+export function ArchiveClaimButton({ locale, id, contractId, claimNumber }:
+  { locale: Locale; id: string; contractId: string; claimNumber: number }) {
+  const t = dict[locale]; const router = useRouter();
+  const [error, setError] = useState('');
+  return <span className="inline-flex flex-col gap-1">
+    <button className={btnGhost} onClick={async () => {
+      if (!window.confirm(t.confirmArchive)) return;
+      const res: any = await archiveClaim(id, contractId);
+      setError(res?.error ?? ''); router.refresh();
+    }}>{t.archive}</button>
+    {error && <span className="max-w-72 text-xs text-red-700">{error}</span>}
+  </span>;
+}
+
+export function RestoreClaimButton({ locale, id, contractId }:
+  { locale: Locale; id: string; contractId: string }) {
+  const t = dict[locale]; const router = useRouter();
+  const [error, setError] = useState('');
+  return <span className="inline-flex flex-col gap-1">
+    <button className={btn} onClick={async () => {
+      if (!window.confirm(locale === 'ar'
+        ? 'تحذير: متأكد إنك عايز تسترجع المستخلص ده من الأرشيف؟ هيرجع يظهر ويتحسب في الإجماليات فورًا.'
+        : 'Warning: restore this claim from the archive? It will reappear and count in totals immediately.')) return;
+      const res: any = await restoreClaim(id, contractId);
+      setError(res?.error ?? ''); router.refresh();
+    }}>{t.restore}</button>
+    {error && <span className="max-w-72 text-xs text-red-700">{error}</span>}
   </span>;
 }
 
@@ -448,11 +496,15 @@ export function PriceDifferenceForm({ locale, contractId, claims }:
 export function ArchiveContractButton({ locale, table, id, contractId }:
   { locale: Locale; table: string; id: string; contractId?: string }) {
   const t = dict[locale]; const router = useRouter();
-  return <button className={btnGhost}
-    onClick={async () => {
+  const [error, setError] = useState('');
+  return <span className="inline-flex flex-col gap-1">
+    <button className={btnGhost} onClick={async () => {
       if (!window.confirm(t.confirmArchive)) return;
-      await archiveContract(table, id, contractId); router.refresh();
-    }}>{t.archive}</button>;
+      const res: any = await archiveContract(table, id, contractId);
+      setError(res?.error ?? ''); router.refresh();
+    }}>{t.archive}</button>
+    {error && <span className="max-w-72 text-xs text-red-700">{error}</span>}
+  </span>;
 }
 
 export function RestoreContractButton({ locale, id }: { locale: Locale; id: string }) {
