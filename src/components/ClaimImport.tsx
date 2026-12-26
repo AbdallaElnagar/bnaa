@@ -30,6 +30,7 @@ export function ClaimImport({ locale, contract, items, previous, nextNumber }: {
   const [end, setEnd] = useState('');
   const [deductions, setDeductions] = useState('0');
   const [notes, setNotes] = useState('');
+  const [overBoqOk, setOverBoqOk] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -47,11 +48,13 @@ export function ClaimImport({ locale, contract, items, previous, nextNumber }: {
   const retention = percentOfCents(gross, percentBp(contract.retention_percent));
   const advance = percentOfCents(gross, percentBp(contract.advance_percent));
   const net = gross - retention - advance - toCents(deductions || '0');
-  const canSave = !!preview && !preview.headerError && preview.matched.length > 0 && !busy;
+  const needsOverBoq = (preview?.overBoqCount ?? 0) > 0;
+  const canSave = !!preview && !preview.headerError && preview.matched.length > 0 && !busy
+    && (!needsOverBoq || overBoqOk);
 
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    setError(''); setPreview(null);
+    setError(''); setPreview(null); setOverBoqOk(false);
     if (!file) return;
     if (file.size > MAX_BYTES) { setError(ar ? 'الملف أكبر من 10 ميجا' : 'File over 10 MB'); return; }
     setFileName(file.name); setBusy(true);
@@ -95,6 +98,7 @@ export function ClaimImport({ locale, contract, items, previous, nextNumber }: {
     if (end) fd.set('period_end', end);
     fd.set('deductions', deductions || '0');
     if (notes) fd.set('notes', notes);
+    if (overBoqOk) fd.set('allow_over_boq', '1');
     for (const r of preview.matched) fd.set(`qty_${r.item!.id}`, r.qtyCurrent);
     const res: any = await saveClaim(fd);
     setBusy(false);
@@ -178,6 +182,13 @@ export function ClaimImport({ locale, contract, items, previous, nextNumber }: {
             </tbody>
           </table>
         </div>
+
+        {needsOverBoq && <label className="mb-4 flex cursor-pointer items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <input type="checkbox" checked={overBoqOk} onChange={e => setOverBoqOk(e.target.checked)} className="mt-1" />
+          <span>{ar
+            ? `${preview.overBoqCount} بند تراكميه تجاوز كمية المقايسة (زي ما هو في المستخلص الفعلي). أنا مؤكد إني عايز أحفظ المستخلص بالتجاوز ده.`
+            : `${preview.overBoqCount} item(s) exceed the BOQ quantity. I confirm saving with this overrun.`}</span>
+        </label>}
 
         <div className="mb-4 rounded-xl bg-slate-50 p-4 text-sm">
           <div className="flex justify-between"><span>{t.gross}</span><b>{money(gross)}</b></div>

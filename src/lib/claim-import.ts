@@ -20,6 +20,7 @@ export type ImportRow = {
   filePrice: string | null;
   amountCents: bigint;
   warnings: string[];          // Arabic, shown in preview
+  overBoq: boolean;            // cumulative exceeds BOQ qty: needs explicit confirmation
   error: string | null;        // row cannot be imported
 };
 
@@ -31,6 +32,7 @@ export type ImportPreview = {
   headerError: string | null;
   sheetName?: string;
   skippedZero?: number;
+  overBoqCount: number;        // matched rows exceeding BOQ (confirmation required)
 };
 
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
@@ -136,7 +138,7 @@ export function rowsToImport(
   items: ImportItem[],
   previous: Record<string, string>,
 ): ImportPreview {
-  const empty: ImportPreview = { rows: [], matched: [], unmatched: [], grossCents: BigInt(0), headerError: null };
+  const empty: ImportPreview = { rows: [], matched: [], unmatched: [], grossCents: BigInt(0), headerError: null, overBoqCount: 0 };
   const header = findHeader(rows);
   if (!header) {
     return { ...empty, headerError: 'مش لاقي أعمدة «رقم البند» و«مقدار الأعمال التي تمت خلال هذه المدة» في الملف. اتأكد إن الملف مستخلص فيه جدول بنود.' };
@@ -173,12 +175,15 @@ export function rowsToImport(
     else if (qty < BigInt(0)) error = 'كمية سالبة';
     if (item && !error) seen.add(item.id);
     const qtyOk = !error && qty > BigInt(0);
+    let overBoq = false;
     if (item && qtyOk) {
       const cumulative = prevMilli + qty;
       if (cumMilli != null && cumMilli !== cumulative)
         warnings.push(`التراكمي في الملف (${milliToString(cumMilli)}) غير المحسوب (${milliToString(cumulative)})، هنعتمد المحسوب`);
-      if (cumulative > qtyMilli(item.quantity))
+      if (cumulative > qtyMilli(item.quantity)) {
+        overBoq = true;
         warnings.push(`التراكمي (${milliToString(cumulative)}) تجاوز كمية المقايسة (${item.quantity})`);
+      }
       if (priceCents != null && priceCents !== toCents(item.unit_price))
         warnings.push('سعر الوحدة في الملف مختلف عن العقد، هنعتمد سعر العقد');
     }
@@ -189,7 +194,7 @@ export function rowsToImport(
       fileCumulative: cumMilli != null ? milliToString(cumMilli) : null,
       filePrice: priceCents != null ? String(r[cols.unitPrice]) : null,
       amountCents: qtyOk && item ? lineAmountCents(qty, toCents(item.unit_price)) : BigInt(0),
-      warnings, error,
+      warnings, overBoq, error,
     });
   }
   const matched = out.filter(r => !r.error && r.qtyCurrent !== '');
@@ -198,6 +203,7 @@ export function rowsToImport(
     unmatched: out.filter(r => r.error),
     grossCents: matched.reduce((a, r) => a + r.amountCents, BigInt(0)),
     headerError: null, skippedZero,
+    overBoqCount: matched.filter(r => r.overBoq).length,
   };
 }
 
@@ -216,7 +222,7 @@ export function sheetsToImport(
   }
   if (best) return best;
   return {
-    rows: [], matched: [], unmatched: [], grossCents: BigInt(0),
+    rows: [], matched: [], unmatched: [], grossCents: BigInt(0), overBoqCount: 0,
     headerError: `مش لاقي جدول بنود المستخلص في أي شيت (${sheets.map(s => s.sheet).join('، ') || 'بدون شيتات'}). اتأكد إن الملف مستخلص فيه أعمدة «رقم البند» و«مقدار الأعمال التي تمت خلال هذه المدة».`,
   };
 }

@@ -333,6 +333,9 @@ export function ClaimForm({ locale, contract, items, previous, nextNumber }:
   const advance = percentOfCents(gross, percentBp(contract.advance_percent));
   const net = gross - retention - advance - toCents(deductions || '0');
   const money = (c: bigint) => `${formatCents(c, locale)} ${t.egp}`;
+  const overBoq = items.filter(it =>
+    qtyMilli(previous[it.id] ?? '0') + qtyMilli(qtys[it.id] ?? '0') > qtyMilli(it.quantity ?? '0')
+    && qtyMilli(qtys[it.id] ?? '0') > BigInt(0));
   return <FormModal wide onClose={() => setOpen(false)}><form onSubmit={submit} className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl sm:grid-cols-2">
     <input type="hidden" name="contract_id" value={contract.id} />
     <div><label className={label}>{t.claimNumber} *</label>
@@ -370,6 +373,12 @@ export function ClaimForm({ locale, contract, items, previous, nextNumber }:
       <div className="mt-2 flex justify-between border-t border-slate-200 pt-2 text-base text-navy">
         <span className="font-bold">{t.netClaim}</span><b>{money(net)}</b></div>
     </div>
+    {overBoq.length > 0 && <label className="flex cursor-pointer items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800 sm:col-span-2">
+      <input type="checkbox" name="allow_over_boq" value="1" required className="mt-1" />
+      <span>{locale === 'ar'
+        ? `${overBoq.length} بند تراكميه هيتجاوز كمية المقايسة. أنا مؤكد الحفظ بالتجاوز ده.`
+        : `${overBoq.length} item(s) will exceed the BOQ quantity. I confirm saving with this overrun.`}</span>
+    </label>}
     {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">{error}</p>}
     <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className={btn}>{t.save}</button>
       <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button></div>

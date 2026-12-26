@@ -107,3 +107,15 @@ test('header split over two merged rows, and sheet scan picks extract sheet', ()
   assert.equal(p.matched.length, 1);
   assert.equal(p.matched[0].qtyCurrent, '3');
 });
+
+test('over-BOQ rows are flagged for explicit confirmation (Sohag claim 10)', () => {
+  const p = rowsToImport([
+    ['رقم البند', 'مقدار الأعمال التي تمت خلال هذه المدة'],
+    ['3_3', '6'],   // BOQ 5 -> cumulative 6 exceeds
+    ['1.2', '10'],  // BOQ 425 -> fine
+  ], items, {});
+  assert.equal(p.matched.length, 2);
+  assert.equal(p.overBoqCount, 1);
+  assert.equal(p.matched[0].overBoq, true);
+  assert.equal(p.matched[1].overBoq, false);
+});

@@ -22,7 +22,31 @@ const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.tes
 const optUuid = z.string().optional().transform(v => v || null)
   .refine(v => v === null || UUID_RE.test(v), 'invalid id');
 // V-17: DB/provider errors are logged server-side, never returned verbatim.
-const dbErr = (error: unknown) => ({ error: genericError(error) });
+// Known guard rejections are translated to a clear Arabic reason instead of
+// the generic message, so the user knows what to fix (numbers only, no
+// internal details beyond what the user entered).
+const dbErr = (error: unknown) => {
+  const msg = String((error as { message?: string } | null)?.message ?? '');
+  const over = /cumulative claimed quantity ([\d.]+) exceeds contract item quantity ([\d.]+)/.exec(msg);
+  if (over) {
+    genericError(error, 'claim_over_boq_rejected');
+    return { error: `الكمية التراكمية (${over[1]}) تجاوزت كمية المقايسة (${over[2]})، فالمستخلص ما اتحفظش. `
+      + 'لو التجاوز ده حقيقي زي المستخلص الفعلي، علّم على تأكيد التجاوز واحفظ تاني '
+      + '(لازم ملف تحديث قاعدة البيانات رقم 17 يكون اتشغل مرة واحدة في Supabase). '
+      + '(Cumulative quantity exceeds the BOQ quantity; confirm the overrun to save.)' };
+  }
+  if (/claim lines are frozen/.test(msg) || /price differences are frozen/.test(msg)) {
+    genericError(error, 'claim_frozen_rejected');
+    return { error: 'بنود المستخلص متجمدة لأن حالته مش مسودة. ارفضه لمسودة الأول عشان تعدل. '
+      + '(Claim lines are frozen unless the claim is a draft.)' };
+  }
+  if (/idx_claims_contract_number|duplicate key/.test(msg)) {
+    genericError(error, 'duplicate_rejected');
+    return { error: 'رقم المستخلص ده موجود قبل كده في العقد. غيّر الرقم وحاول تاني. '
+      + '(A claim with this number already exists on the contract.)' };
+  }
+  return { error: genericError(error) };
+};
 const NOT_FOUND = 'السجل غير موجود أو ليس لديك صلاحية. (Record not found or not permitted.)';
 // V-16: a targeted update/delete that matched zero rows is a failure, not
 // a silent { ok: true }.
@@ -479,10 +503,34 @@ export async function saveClaim(fd: FormData) {
       unit_price: item.unit_price });
   }
   if (!lines.length) return { error: 'enter a quantity for at least one item' };
-  const { data: claim, error } = await supabase.from('claims')
-    .insert({ ...data, organization_id: orgId, created_by: user.id })
+  // Real extracts can exceed the BOQ quantity (variation orders not yet in
+  // the contract items). That is allowed only with explicit confirmation;
+  // the DB guard (migration 17) enforces the same rule via allow_over_boq.
+  const itemById = new Map((items ?? []).map((it: any) => [it.id, it]));
+  const overLines = lines.filter(l =>
+    qtyMilli(l.quantity_cumulative) > qtyMilli(itemById.get(l.contract_item_id)?.quantity ?? '0'));
+  const allowOverBoq = String(fd.get('allow_over_boq') ?? '') === '1';
+  if (overLines.length && !allowOverBoq) {
+    const detail = overLines.map(l => {
+      const it = itemById.get(l.contract_item_id);
+      return `${it?.item_code ?? ''} ${it?.description ?? ''}: التراكمي ${l.quantity_cumulative} > المقايسة ${it?.quantity ?? ''}`;
+    }).join('؛ ');
+    return { error: `في بنود تراكميها تجاوز كمية المقايسة، والمستخلص ما اتحفظش: ${detail}. `
+      + 'لو التجاوز حقيقي، علّم على تأكيد التجاوز واحفظ تاني. '
+      + '(Cumulative quantity exceeds the BOQ; confirm the overrun to save.)' };
+  }
+  let { data: claim, error } = await supabase.from('claims')
+    .insert({ ...data, organization_id: orgId, created_by: user.id,
+      allow_over_boq: allowOverBoq })
     .select('id').single();
-  if (error) return dbErr(error);
+  if (error && /allow_over_boq/.test(String(error.message ?? ''))) {
+    // Migration 17 not run yet: retry without the flag. If lines exceed the
+    // BOQ, the old DB guard rejects them and dbErr explains in Arabic.
+    ({ data: claim, error } = await supabase.from('claims')
+      .insert({ ...data, organization_id: orgId, created_by: user.id })
+      .select('id').single());
+  }
+  if (error || !claim) return dbErr(error ?? new Error('claim insert returned no row'));
   const { error: itemsError } = await supabase.from('claim_items')
     .insert(lines.map(l => ({ ...l, organization_id: orgId, claim_id: claim.id })));
   if (itemsError) {
