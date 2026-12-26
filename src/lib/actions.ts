@@ -133,7 +133,7 @@ async function subscriptionState(supabase: any, orgId: string):
   if (error) return { blocked: null, limits: null }; // tables not migrated yet
   if (!sub) return { blocked: null, limits: STARTER_LIMITS };
   const now = Date.now();
-  const expired = sub.status === 'cancelled'
+  const expired = sub.status === 'cancelled' || sub.status === 'past_due'
     || (sub.status === 'trial' && sub.trial_ends_at
         && new Date(sub.trial_ends_at).getTime() < now)
     || (sub.status === 'active' && sub.current_period_end
@@ -398,9 +398,21 @@ export async function saveContract(fd: FormData) {
 }
 export async function archiveContract(table: string, id: string, contractId?: string) {
   const { supabase, orgId } = await orgContext();
-  if (!['contracts','contract_items','claims','price_differences'].includes(table)
+  if (!['contracts','contract_items','price_differences'].includes(table)
     || !isUuid(id) || (contractId !== undefined && !isUuid(contractId)))
     return { error: 'invalid' };
+  if (table === 'price_differences') {
+    const { data: pd } = await supabase.from('price_differences')
+      .select('id, claim_id').eq('id', id).eq('organization_id', orgId)
+      .is('deleted_at', null).maybeSingle();
+    if (!pd) return { error: NOT_FOUND };
+    if (pd.claim_id) {
+      const { data: cl } = await supabase.from('claims').select('status, deleted_at')
+        .eq('id', pd.claim_id).eq('organization_id', orgId).maybeSingle();
+      if (!cl || cl.deleted_at || !isClaimEditable(cl.status))
+        return { error: 'فروق أسعار مستخلص غير قابل للتعديل متجمدة. (Price differences on a non-editable claim are frozen.)' };
+    }
+  }
   const patch: any = { deleted_at: new Date().toISOString() };
   if (table === 'contracts') patch.status = 'archived';
   const { data, error } = await supabase.from(table).update(patch)
@@ -471,6 +483,8 @@ async function recomputeClaim(supabase: any, orgId: string, claimId: string) {
 
 export async function saveClaim(fd: FormData) {
   const { supabase, user, orgId, role } = await orgContext();
+  const rl = checkRateLimit(`saveClaim:${orgId}:${user.id}`, 60, 60 * 60 * 1000);
+  if (!rl.ok) return { error: rateLimitMessage(rl.retryAfterSec) };
   const schema = z.object({
     contract_id: z.string().uuid(),
     claim_number: z.coerce.number().int().positive(),
@@ -763,6 +777,18 @@ export async function savePriceDifference(fd: FormData) {
   const parsed = schema.safeParse(formObj(fd));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
   const data = parsed.data;
+  if (data.contract_id) {
+    const { data: c } = await supabase.from('contracts').select('id')
+      .eq('id', data.contract_id).eq('organization_id', orgId).is('deleted_at', null).maybeSingle();
+    if (!c) return { error: NOT_FOUND };
+  }
+  if (data.claim_id) {
+    const { data: cl } = await supabase.from('claims').select('status, contract_id, deleted_at')
+      .eq('id', data.claim_id).eq('organization_id', orgId).maybeSingle();
+    if (!cl || cl.deleted_at || !isClaimEditable(cl.status)
+        || (data.contract_id && cl.contract_id !== data.contract_id))
+      return { error: 'المستخلص غير موجود أو غير قابل للتعديل. (Claim not found or not editable.)' };
+  }
   { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
   // Server-side amount check (DB generated column stores the same value).
   const amount = priceDifferenceCents(qtyMilli(data.quantity), toCents(data.unit_price),
@@ -788,6 +814,8 @@ export async function savePriceDifferenceBatch(payload: {
     currentIndex: string; accountingMonth: string; notes?: string }[];
 }) {
   const { supabase, user, orgId } = await orgContext();
+  const rl = checkRateLimit(`priceDiffBatch:${orgId}:${user.id}`, 30, 60 * 60 * 1000);
+  if (!rl.ok) return { error: rateLimitMessage(rl.retryAfterSec) };
   if (!isUuid(payload.contractId) || !isUuid(payload.claimId)
     || !Array.isArray(payload.lines) || !payload.lines.length || payload.lines.length > 2000)
     return { error: 'invalid' };
@@ -1115,6 +1143,8 @@ export async function markAttendance(fd: FormData) {
 
 export async function saveDocument(fd: FormData) {
   const { supabase, user, orgId } = await orgContext();
+  const rl = checkRateLimit(`saveDocument:${orgId}:${user.id}`, 120, 60 * 60 * 1000);
+  if (!rl.ok) return { error: rateLimitMessage(rl.retryAfterSec) };
   const schema = z.object({
     id: z.string().uuid().optional(),
     project_id: optUuid,
@@ -1200,12 +1230,21 @@ export async function getDocumentDownloadUrl(id: string) {
 // Remove one uploaded object (replace/cleanup). Path must sit under the
 // session organization's folder; storage RLS also enforces documents.update.
 export async function removeDocumentFile(storagePath: string) {
-  const { supabase, orgId } = await orgContext();
+  const { supabase, user, orgId, role } = await orgContext();
   if (!storagePath.startsWith(`${orgId}/`)
       || storagePath.slice(orgId.length + 1).includes('/'))
     return { error: 'invalid storage path' };
+  const { data: refs } = await supabase.from('documents').select('id, deleted_at')
+    .eq('organization_id', orgId).eq('storage_path', storagePath);
+  if ((refs ?? []).length && role !== 'owner' && role !== 'admin')
+    return { error: 'حذف ملف مستند مربوط بسجل متاح للمالك/المدير فقط. (Only the owner/admin can delete a referenced document file.)' };
+  if ((refs ?? []).some((r: any) => !r.deleted_at))
+    return { error: 'الملف مربوط بمستند حي، أرشف المستند الأول. (File belongs to a live document; archive it first.)' };
   const { error } = await supabase.storage.from(DOCUMENTS_BUCKET).remove([storagePath]);
   if (error) return dbErr(error);
+  await auditLog(supabase, { organizationId: orgId, actorId: user.id,
+    action: 'document.file_removed', targetTable: 'documents',
+    metadata: { storage_path: storagePath } });
   return { ok: true };
 }
 

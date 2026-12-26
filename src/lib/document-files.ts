@@ -25,8 +25,10 @@ export function isAllowedDocument(fileName: string): boolean {
   return (DOCUMENT_EXTENSIONS as readonly string[]).includes(documentExtension(fileName));
 }
 
-export function documentMime(fileName: string, browserType?: string): string {
-  return browserType || MIME_BY_EXT[documentExtension(fileName)] || 'application/octet-stream';
+export function documentMime(fileName: string, _browserType?: string): string {
+  // Never trust uploader-supplied content type: derive from extension only.
+  void _browserType;
+  return MIME_BY_EXT[documentExtension(fileName)] || 'application/octet-stream';
 }
 
 // Storage-safe file name: keep the extension, flatten everything else.
@@ -63,7 +65,7 @@ export function decodeMaybeEncodedFileName(fileName: string): string {
     } catch { break; }
   }
   // Strip path separators / header-breaking characters.
-  return name.replace(/[\\/\r\n"]/g, '-').trim() || 'file';
+  return name.replace(/[\\/\r\n"\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '-').trim() || 'file';
 }
 
 export function contentDispositionAttachment(fileName: string): string {

@@ -204,8 +204,11 @@ export const indicesTemplateCsv = () => '﻿' + [
   'وقود سائل,417.0,541.5,2024-09',
   'حديد تسليح,998.5,1128.9,2024-09',
 ].join('\r\n');
-export const weightsTemplateCsv = (items: { item_code: string | null }[] = []) => '﻿' + [
+const csvCell = (s0: string) => { const s = /^[=+\-@\t\r|]/.test(s0) ? `'${s0}` : s0;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+export const weightsTemplateCsv = (items: { item_code: string | null }[] = []) => '\uFEFF' + [
   'رقم البند,العنصر,الوزن %,شهر المحاسبة,نسبة توزيع الكمية',
-  ...(items.length ? items.filter(i => i.item_code).map(i => `${i.item_code},وقود سائل,, ,100`.replace(' ', ''))
+  ...(items.length ? items.filter(i => i.item_code)
+      .map(i => [csvCell(String(i.item_code)), 'وقود سائل', '', '', '100'].join(','))
     : ['1.1,وقود سائل,97,,100']),
 ].join('\r\n');

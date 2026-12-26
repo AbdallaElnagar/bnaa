@@ -5,8 +5,9 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { dict, type Locale } from '@/lib/i18n';
 import Logo from './Logo';
+import { safeNextPath } from '@/lib/safe-next';
 export default function AuthForm({ mode, locale, next }: { mode: 'login' | 'register'; locale: Locale; next?: string }) {
-  const dest = next && next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard';
+  const dest = safeNextPath(next);
   const t = dict[locale]; const router = useRouter();
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [name, setName] = useState(''); const [error, setError] = useState(''); const [info, setInfo] = useState(''); const [busy, setBusy] = useState(false);

@@ -214,7 +214,11 @@ export function sheetsToImport(
   previous: Record<string, string>,
 ): ImportPreview {
   let best: ImportPreview | null = null;
+  if (sheets.length > 20) return { rows: [], matched: [], unmatched: [],
+    grossCents: BigInt(0), overBoqCount: 0,
+    headerError: 'الملف فيه شيتات كتير (الحد 20). (Too many sheets, max 20.)' };
   for (const sh of sheets) {
+    if ((sh.data?.length ?? 0) > 20000) continue;
     const p = rowsToImport(sh.data ?? [], items, previous);
     if (p.headerError) continue;
     const cand = { ...p, sheetName: sh.sheet };
@@ -256,7 +260,7 @@ export function parseCsv(text: string): string[][] {
 }
 
 export function templateCsv(items: ImportItem[]): string {
-  const esc = (s: string) => /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const esc = (s0: string) => { const s = /^[=+\-@\t\r|]/.test(s0) ? `'${s0}` : s0; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const lines = ['كود البند,بيان البند,الوحدة,كمية الفترة,الكمية التراكمية,سعر الوحدة'];
   for (const it of items) {
     lines.push([it.item_code ?? '', it.description, it.unit, '', '', String(it.unit_price)]

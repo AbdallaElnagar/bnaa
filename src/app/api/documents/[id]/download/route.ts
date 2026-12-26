@@ -3,6 +3,7 @@ import { orgData } from '@/lib/data';
 import { DOCUMENTS_BUCKET, contentDispositionAttachment,
   decodeMaybeEncodedFileName, documentMime } from '@/lib/document-files';
 import { genericError } from '@/lib/logger';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,10 @@ export async function GET(_req: Request,
   const { id } = await params;
   if (!UUID_RE.test(id))
     return NextResponse.json({ error: 'invalid' }, { status: 400 });
-  const { supabase, orgId } = await orgData();
+  const { supabase, user, orgId } = await orgData();
+  const rl = checkRateLimit(`docDownload:${orgId}:${user.id}`, 120, 60 * 60 * 1000);
+  if (!rl.ok) return NextResponse.json({ error: 'too many requests' },
+    { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } });
   if (!orgId)
     return NextResponse.json({ error: 'no organization' }, { status: 403 });
   const { data: doc, error } = await supabase.from('documents')

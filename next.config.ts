@@ -21,11 +21,12 @@ const csp = [
   "worker-src 'self' blob:",
   "manifest-src 'self'",
 ].join('; ');
-const cspHeaderKey = process.env.CSP_ENFORCE === '1'
+const cspHeaderKey = process.env.CSP_ENFORCE !== '0'
   ? 'Content-Security-Policy'
   : 'Content-Security-Policy-Report-Only';
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   async headers() {
     return [
       {
@@ -40,6 +41,13 @@ const nextConfig: NextConfig = {
           { key: 'Strict-Transport-Security',
             value: 'max-age=31536000; includeSubDomains' },
           { key: cspHeaderKey, value: csp },
+        ],
+      },
+      {
+        source: '/invite/:path*',
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'Cache-Control', value: 'no-store' },
         ],
       },
       {

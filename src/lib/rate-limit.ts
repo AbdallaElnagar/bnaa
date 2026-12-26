@@ -23,7 +23,12 @@ export function checkRateLimit(key: string, limit: number,
   // Opportunistic cleanup so the map cannot grow without bound.
   if (store.size > MAX_BUCKETS) {
     for (const [k, b] of store) if (b.resetAt <= now) store.delete(k);
-    if (store.size > MAX_BUCKETS) store.clear();
+    // Evict oldest-inserted only; clearing all would reset every limit.
+    while (store.size > MAX_BUCKETS) {
+      const first = store.keys().next().value;
+      if (first === undefined) break;
+      store.delete(first);
+    }
   }
   const bucket = store.get(key);
   if (!bucket || bucket.resetAt <= now) {
