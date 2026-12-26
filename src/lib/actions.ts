@@ -1208,23 +1208,83 @@ export async function removeDocumentFile(storagePath: string) {
   return { ok: true };
 }
 
-// Archive a document and remove its uploaded file if it has one. Metadata
-// archive is authoritative; a failed file removal is reported as a warning.
+// Archive a document: soft archive only (deleted_at). The uploaded file
+// is KEPT in Storage so restore brings the document back whole; the file
+// is removed only on permanent delete of an archived document.
 export async function archiveDocument(id: string) {
-  const { supabase, orgId } = await orgContext();
+  const { supabase, user, orgId } = await orgContext();
   if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
   const doc = await documentRow(supabase, orgId, id);
   if (!doc) return { error: 'document not found' };
   const { data, error } = await supabase.from('documents')
     .update({ deleted_at: new Date().toISOString() })
-    .eq('id', id).eq('organization_id', orgId).select('id');
+    .eq('id', id).eq('organization_id', orgId).is('deleted_at', null)
+    .select('id, title');
   if (error) return dbErr(error);
   if (noRows(data)) return { error: NOT_FOUND };
+  await auditLog(supabase, { organizationId: orgId, actorId: user.id,
+    action: 'document.archived', targetTable: 'documents', targetId: id,
+    metadata: { title: data[0].title } });
+  revalidatePath('/documents'); revalidatePath('/dashboard');
+  return { ok: true };
+}
+
+// Restore an archived document (owner/admin only, same pattern as claims).
+export async function restoreDocument(id: string) {
+  const { supabase, user, orgId, role } = await orgContext();
+  if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  if (role !== 'owner' && role !== 'admin')
+    return { error: 'استرجاع المستند المؤرشف متاح للمالك/المدير فقط. (Only the owner/admin can restore an archived document.)' };
+  const { data, error } = await supabase.from('documents')
+    .update({ deleted_at: null })
+    .eq('id', id).eq('organization_id', orgId).not('deleted_at', 'is', null)
+    .select('id, title');
+  if (error) return dbErr(error);
+  if (noRows(data)) return { error: NOT_FOUND };
+  await auditLog(supabase, { organizationId: orgId, actorId: user.id,
+    action: 'document.restored', targetTable: 'documents', targetId: id,
+    metadata: { title: data[0].title } });
+  revalidatePath('/documents'); revalidatePath('/dashboard');
+  return { ok: true };
+}
+
+// Permanent delete: ARCHIVED documents only, owner/admin only, via the
+// delete_archived_document RPC (migration 20) which re-checks role +
+// archived state in the DB and writes the audit log row. The uploaded
+// file is removed from Storage after the row is gone; a storage failure
+// is a warning, not a silent success. Confirmation (typing حذف/DELETE)
+// happens in the UI and is re-verified here.
+export async function deleteArchivedDocument(id: string, confirmWord: string) {
+  const { supabase, orgId, role } = await orgContext();
+  if (!z.string().uuid().safeParse(id).success) return { error: 'invalid' };
+  if (role !== 'owner' && role !== 'admin')
+    return { error: 'الحذف النهائي للمستند متاح للمالك/المدير فقط. (Only the owner/admin can permanently delete a document.)' };
+  if (!['حذف', 'DELETE'].includes(String(confirmWord ?? '').trim()))
+    return { error: 'كلمة التأكيد مش صح، فالحذف ما اتنفذش. اكتب «حذف» للتأكيد. (Type حذف / DELETE to confirm.)' };
+  const { data: doc } = await supabase.from('documents')
+    .select('id, title, deleted_at, storage_path')
+    .eq('id', id).eq('organization_id', orgId).maybeSingle();
+  if (!doc) return { error: NOT_FOUND };
+  if (!doc.deleted_at)
+    return { error: 'الحذف النهائي للمستندات المؤرشفة بس. أرشف المستند الأول. (Only archived documents can be permanently deleted — archive it first.)' };
+  const { error } = await supabase.rpc('delete_archived_document',
+    { p_document_id: id });
+  if (error) {
+    const msg = String(error.message ?? '');
+    if (/delete_archived_document|Could not find the function/.test(msg)) {
+      genericError(error, 'document_delete_rpc_missing');
+      return { error: 'الحذف النهائي محتاج ملف تحديث قاعدة البيانات رقم 20 يتشغل مرة واحدة في Supabase، وبعدين احذف تاني. '
+        + '(Permanent delete needs migration 20 run once in Supabase.)' };
+    }
+    if (/only archived documents/.test(msg))
+      return { error: 'الحذف النهائي للمستندات المؤرشفة بس. (Only archived documents can be permanently deleted.)' };
+    return dbErr(error);
+  }
   let warning: string | undefined;
   if (doc.storage_path) {
     const { error: rmError } = await supabase.storage
       .from(DOCUMENTS_BUCKET).remove([doc.storage_path]);
-    if (rmError) { genericError(rmError, 'document_file_remove_failed'); warning = 'تعذر حذف الملف المرفوع. (Uploaded file could not be removed.)'; }
+    if (rmError) { genericError(rmError, 'document_file_remove_failed'); warning = 'المستند اتحذف، بس تعذر حذف الملف المرفوع من التخزين. (Document deleted, but the uploaded file could not be removed from storage.)'; }
   }
   revalidatePath('/documents'); revalidatePath('/dashboard');
   return { ok: true, warning };
