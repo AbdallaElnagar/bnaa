@@ -3,7 +3,7 @@ import { Fragment } from 'react';
 import { notFound } from 'next/navigation';
 import Shell from '@/components/Shell';
 import { ContractItemForm, ClaimForm, ClaimStatusSelect, ArchiveClaimButton,
-  RestoreClaimButton, PriceDifferenceForm, ArchiveContractButton } from '@/components/Forms';
+  RestoreClaimButton, DeleteArchivedClaimButton, PriceDifferenceForm, ArchiveContractButton } from '@/components/Forms';
 import { isClaimEditable } from '@/lib/claims';
 import { orgData } from '@/lib/data';
 import { ClaimImport } from '@/components/ClaimImport';
@@ -215,8 +215,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <h2 className="mb-3 text-lg font-bold text-navy">
         {locale === 'ar' ? 'المستخلصات المؤرشفة' : 'Archived claims'}</h2>
       <p className="mb-3 text-xs text-muted">{locale === 'ar'
-        ? 'المؤرشف مش بيتحسب في الإجماليات، وتقدر تسترجعه في أي وقت.'
-        : 'Archived claims are excluded from totals and can be restored anytime.'}</p>
+        ? 'المؤرشف مش بيتحسب في الإجماليات، وتقدر تسترجعه في أي وقت، أو تحذفه نهائيًا (حذف لا يتراجع، للمالك/المدير فقط).'
+        : 'Archived claims are excluded from totals and can be restored anytime, or permanently deleted (owner/admin only, cannot be undone).'}</p>
       <div className="space-y-3 opacity-80">{archivedClaims.map((cl: any) => (
         <div key={cl.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface p-4 shadow-sm">
           <span className="font-bold text-navy">{t.claimNumber} ({cl.claim_number})</span>
@@ -224,6 +224,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             {cl.period_end ? ` · ${cl.period_end}` : ''}</span>
           <span className="ms-auto font-bold text-navy">{t.netClaim}: {money(cl.net_amount)}</span>
           <RestoreClaimButton locale={locale} id={cl.id} contractId={id} />
+          <DeleteArchivedClaimButton locale={locale} id={cl.id} contractId={id}
+            claimNumber={cl.claim_number} />
         </div>))}</div>
     </div>}
 

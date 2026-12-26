@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { dict, type Locale } from '@/lib/i18n';
 import { saveProject, archiveProject, restoreProject, savePhase, saveTask, setTaskStatus, saveExpense, saveRevenue, saveCategory, archiveFinance } from '@/lib/actions';
 import { saveContract, saveContractItem, saveClaim, updateClaim, setClaimStatus,
-  archiveClaim, restoreClaim,
+  archiveClaim, restoreClaim, deleteArchivedClaim,
   savePriceDifference, archiveContract, restoreContract } from '@/lib/actions';
 import { nextClaimStatuses } from '@/lib/claims';
 import { saveSupplier, savePurchaseOrder, setPOStatus, savePOItem,
@@ -447,6 +447,47 @@ export function RestoreClaimButton({ locale, id, contractId }:
     }}>{t.restore}</button>
     {error && <span className="max-w-72 text-xs text-red-700">{error}</span>}
   </span>;
+}
+
+// Permanent delete (archived claims only): strong warning + type the
+// claim number to confirm. Cannot be undone; deletes the claim, its
+// items and its price differences.
+export function DeleteArchivedClaimButton({ locale, id, contractId, claimNumber }:
+  { locale: Locale; id: string; contractId: string; claimNumber: number }) {
+  const t = dict[locale]; const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const ar = locale === 'ar';
+  if (!open) return <button
+    className="h-fit shrink-0 rounded-lg border border-red-300 px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50"
+    onClick={() => setOpen(true)}>{ar ? 'حذف نهائي' : 'Delete permanently'}</button>;
+  return <FormModal onClose={() => setOpen(false)}>
+    <div className="grid w-full gap-3 rounded-2xl bg-surface p-5 shadow-xl">
+      <h3 className="text-base font-bold text-red-700">
+        {ar ? `حذف نهائي للمستخلص (${claimNumber})` : `Permanently delete claim (${claimNumber})`}</h3>
+      <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{ar
+        ? 'تحذير: الحذف ده نهائي ومش هيترجع. هيتمسح المستخلص وبنوده وفروق الأسعار المربوطة بيه من قاعدة البيانات، ومش هيظهر في أي تقرير. الأرشفة والاسترجاع مش هيبقوا متاحين بعده.'
+        : 'Warning: this delete is permanent and cannot be undone. The claim, its items and its price differences will be erased from the database.'}</p>
+      <div><label className={label}>{ar
+        ? `اكتب رقم المستخلص (${claimNumber}) للتأكيد` : `Type the claim number (${claimNumber}) to confirm`}</label>
+        <input className={input} inputMode="numeric" value={typed}
+          onChange={e => setTyped(e.target.value)} /></div>
+      {error && <p className="text-sm text-red-700">{error}</p>}
+      <div className="flex gap-2">
+        <button className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          disabled={busy || typed.trim() !== String(claimNumber)}
+          onClick={async () => {
+            setBusy(true); setError('');
+            const res: any = await deleteArchivedClaim(id, contractId, Number(typed));
+            setBusy(false);
+            if (res?.error) { setError(res.error); return; }
+            setOpen(false); router.refresh();
+          }}>{ar ? 'حذف نهائي لا يتراجع' : 'Delete permanently'}</button>
+        <button className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button>
+      </div>
+    </div>
+  </FormModal>;
 }
 
 export function PriceDifferenceForm({ locale, contractId, claims }:

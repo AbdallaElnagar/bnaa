@@ -579,6 +579,44 @@ export async function restoreClaim(id: string, contractId: string) {
   return setClaimArchived(id, contractId, false);
 }
 
+// Permanent delete: ARCHIVED claims only, owner/admin only, via the
+// delete_archived_claim RPC (migration 19) which re-checks permission +
+// archived state in the DB, deletes items + price differences with the
+// claim, and writes the audit log row. Confirmation (typing the claim
+// number) happens in the UI; the number is re-verified here.
+export async function deleteArchivedClaim(id: string, contractId: string,
+  confirmNumber: number) {
+  const { supabase, orgId, role } = await orgContext();
+  if (!isUuid(id) || !isUuid(contractId)) return { error: 'invalid' };
+  if (!(await hasPermission(supabase, orgId, role, 'claims.approve')))
+    return { error: 'الحذف النهائي للمستخلص متاح للمالك/المدير فقط. (Only the owner/admin can permanently delete a claim.)' };
+  const { data: claim } = await supabase.from('claims')
+    .select('id, claim_number, deleted_at')
+    .eq('id', id).eq('organization_id', orgId).eq('contract_id', contractId)
+    .maybeSingle();
+  if (!claim) return { error: NOT_FOUND };
+  if (!claim.deleted_at)
+    return { error: 'الحذف النهائي للمستخلصات المؤرشفة بس. أرشف المستخلص الأول. (Only archived claims can be permanently deleted — archive it first.)' };
+  if (confirmNumber !== claim.claim_number)
+    return { error: 'رقم التأكيد مش مطابق لرقم المستخلص، فالحذف ما اتنفذش. (Confirmation number does not match the claim number.)' };
+  const { error } = await supabase.rpc('delete_archived_claim',
+    { p_claim_id: id, p_contract_id: contractId });
+  if (error) {
+    const msg = String(error.message ?? '');
+    if (/delete_archived_claim|Could not find the function/.test(msg)) {
+      genericError(error, 'claim_delete_rpc_missing');
+      return { error: 'الحذف النهائي محتاج ملف تحديث قاعدة البيانات رقم 19 يتشغل مرة واحدة في Supabase، وبعدين احذف تاني. '
+        + '(Permanent delete needs migration 19 run once in Supabase.)' };
+    }
+    if (/only archived claims/.test(msg))
+      return { error: 'الحذف النهائي للمستخلصات المؤرشفة بس. (Only archived claims can be permanently deleted.)' };
+    return dbErr(error);
+  }
+  revalidatePath(`/contracts/${contractId}`); revalidatePath('/contracts');
+  revalidatePath('/dashboard'); revalidatePath('/reports');
+  return { ok: true };
+}
+
 // Edit a draft/rejected claim: period dates, deductions, notes and item
 // quantities. Approved/paid/submitted claims are locked (submitted must be
 // rejected back to draft first).
