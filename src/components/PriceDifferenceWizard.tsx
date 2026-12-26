@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { dict, type Locale } from '@/lib/i18n';
 import { savePriceDifferenceBatch } from '@/lib/actions';
@@ -44,7 +44,9 @@ export function PriceDifferenceWizard({ locale, contract, items, claims, previou
   const [uploadedLines, setUploadedLines] = useState<PdClaimLine[] | null>(null);
   const [claimFileName, setClaimFileName] = useState('');
   const [indices, setIndices] = useState<PdIndex[] | null>(null);
+  const [indicesFileName, setIndicesFileName] = useState('');
   const [weights, setWeights] = useState<PdWeight[] | null>(null);
+  const [weightsFileName, setWeightsFileName] = useState('');
   const [baseMonth, setBaseMonth] = useState('');
   const [month, setMonth] = useState('');
   const [applyAdvance, setApplyAdvance] = useState(true);
@@ -52,10 +54,40 @@ export function PriceDifferenceWizard({ locale, contract, items, claims, previou
   const [replaceOk, setReplaceOk] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const claimFileRef = useRef<HTMLInputElement>(null);
+  const indicesFileRef = useRef<HTMLInputElement>(null);
+  const weightsFileRef = useRef<HTMLInputElement>(null);
+
+  // Fresh wizard every time: nothing from a previous session (claim,
+  // uploaded files, months, toggles, preview) may leak into the next open.
+  function resetWizard() {
+    setClaimId(''); setUploadedLines(null); setClaimFileName('');
+    setIndices(null); setIndicesFileName('');
+    setWeights(null); setWeightsFileName('');
+    setBaseMonth(''); setMonth('');
+    setApplyAdvance(true); setApplyTwelve(false); setReplaceOk(false);
+    setError(''); setBusy(false);
+    for (const ref of [claimFileRef, indicesFileRef, weightsFileRef])
+      if (ref.current) ref.current.value = '';
+  }
+  function openWizard() { resetWizard(); setOpen(true); }
+  function closeWizard() { resetWizard(); setOpen(false); }
+  function clearClaimFile() {
+    setUploadedLines(null); setClaimFileName(''); setError('');
+    if (claimFileRef.current) claimFileRef.current.value = '';
+  }
+  function clearIndicesFile() {
+    setIndices(null); setIndicesFileName(''); setError('');
+    if (indicesFileRef.current) indicesFileRef.current.value = '';
+  }
+  function clearWeightsFile() {
+    setWeights(null); setWeightsFileName(''); setError('');
+    if (weightsFileRef.current) weightsFileRef.current.value = '';
+  }
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeWizard(); };
     document.addEventListener('keydown', onKey);
     document.body.style.overflow = 'hidden';
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = ''; };
@@ -73,13 +105,13 @@ export function PriceDifferenceWizard({ locale, contract, items, claims, previou
   const canSave = !!result && result.lines.length > 0 && !result.errors.length
     && !!editable && !busy && (!needsReplace || replaceOk);
 
-  if (!open) return <button className={btn} onClick={() => setOpen(true)}>
+  if (!open) return <button className={btn} onClick={openWizard}>
     {ar ? 'حساب فروق الأسعار' : 'Calculate price differences'}</button>;
 
   const money = (c: bigint) => `${formatCents(c, locale)} ${t.egp}`;
 
   async function onClaimFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]; setError(''); setUploadedLines(null);
+    const file = e.target.files?.[0]; setError(''); setUploadedLines(null); setClaimFileName('');
     if (!file) return;
     if (file.size > MAX_BYTES) { setError(ar ? 'الملف أكبر من 10 ميجا' : 'File over 10 MB'); return; }
     setClaimFileName(file.name); setBusy(true);
@@ -94,8 +126,11 @@ export function PriceDifferenceWizard({ locale, contract, items, claims, previou
   }
   async function onDocFile(kind: 'indices' | 'weights', e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]; setError('');
+    if (kind === 'indices') { setIndices(null); setIndicesFileName(''); }
+    else { setWeights(null); setWeightsFileName(''); }
     if (!file) return;
     if (file.size > MAX_BYTES) { setError(ar ? 'الملف أكبر من 10 ميجا' : 'File over 10 MB'); return; }
+    if (kind === 'indices') setIndicesFileName(file.name); else setWeightsFileName(file.name);
     setBusy(true);
     try {
       const sheets = await readSheets(file);
@@ -144,14 +179,14 @@ export function PriceDifferenceWizard({ locale, contract, items, claims, previou
       replace: replaceOk, lines });
     setBusy(false);
     if (res?.error) setError(res.error);
-    else { setOpen(false); router.refresh(); }
+    else { closeWizard(); router.refresh(); }
   }
 
   const th = 'sticky top-0 whitespace-nowrap bg-navy px-3 py-2 text-start text-xs font-bold text-white';
   const td = 'whitespace-nowrap px-3 py-2 text-xs text-muted tabular-nums';
 
   return <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy/60 p-3 sm:p-6"
-      role="dialog" aria-modal="true" onClick={() => setOpen(false)}>
+      role="dialog" aria-modal="true" onClick={closeWizard}>
     <div className="w-full max-w-5xl rounded-2xl bg-surface p-5 shadow-xl" onClick={e => e.stopPropagation()}>
       <h3 className="mb-1 text-lg font-bold text-navy">{ar ? 'حساب فروق أسعار مستخلص' : 'Claim price differences'}</h3>
       <p className="mb-4 text-xs text-muted">{ar
@@ -174,19 +209,30 @@ export function PriceDifferenceWizard({ locale, contract, items, claims, previou
             : 'No saved item lines; upload the claim Excel below.'}</p>}
         </div>
         <div><label className={label}>{ar ? 'أو ارفع ملف المستخلص (اختياري)' : 'Or upload claim Excel (optional)'}</label>
-          <input type="file" accept=".xlsx,.csv" onChange={onClaimFile} className="text-sm" />
+          <input ref={claimFileRef} type="file" accept=".xlsx,.csv" onChange={onClaimFile} className="text-sm" />
           {claimFileName && <span className="ms-2 text-xs text-muted">{claimFileName}
             {uploadedLines ? ` · ${uploadedLines.length} ${ar ? 'بند' : 'items'}` : ''}</span>}
+          {claimFileName && <button type="button" onClick={clearClaimFile}
+            className="ms-2 rounded-lg border border-red-300 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50">
+            {ar ? 'مسح الملف' : 'Clear file'}</button>}
         </div>
         <div><label className={label}>{ar ? 'جدول الأرقام القياسية xlsx/csv' : 'Indices table'} *</label>
-          <input type="file" accept=".xlsx,.csv" onChange={e => onDocFile('indices', e)} className="text-sm" />
+          <input ref={indicesFileRef} type="file" accept=".xlsx,.csv" onChange={e => onDocFile('indices', e)} className="text-sm" />
+          {indicesFileName && <span className="ms-2 text-xs text-muted">{indicesFileName}</span>}
           {indices && <span className="ms-2 text-xs font-bold text-emerald-600">✓ {indices.length} {ar ? 'عنصر' : 'elements'}</span>}
+          {indicesFileName && <button type="button" onClick={clearIndicesFile}
+            className="ms-2 rounded-lg border border-red-300 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50">
+            {ar ? 'مسح الملف' : 'Clear file'}</button>}
           <button type="button" className={btnGhost + ' ms-2'} onClick={() => download('benaa-indices-template.csv', indicesTemplateCsv())}>
             {ar ? 'قالب الأرقام القياسية' : 'Indices template'}</button>
         </div>
         <div><label className={label}>{ar ? 'جدول الأوزان / المعادلات (ملحق 2) xlsx/csv' : 'Weights table (Appendix 2)'} *</label>
-          <input type="file" accept=".xlsx,.csv" onChange={e => onDocFile('weights', e)} className="text-sm" />
+          <input ref={weightsFileRef} type="file" accept=".xlsx,.csv" onChange={e => onDocFile('weights', e)} className="text-sm" />
+          {weightsFileName && <span className="ms-2 text-xs text-muted">{weightsFileName}</span>}
           {weights && <span className="ms-2 text-xs font-bold text-emerald-600">✓ {weights.length} {ar ? 'سطر وزن' : 'weight rows'}</span>}
+          {weightsFileName && <button type="button" onClick={clearWeightsFile}
+            className="ms-2 rounded-lg border border-red-300 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50">
+            {ar ? 'مسح الملف' : 'Clear file'}</button>}
           <button type="button" className={btnGhost + ' ms-2'} onClick={() => download('benaa-weights-template.csv', weightsTemplateCsv(items))}>
             {ar ? 'قالب الأوزان ببنود العقد' : 'Weights template'}</button>
         </div>
@@ -263,7 +309,7 @@ export function PriceDifferenceWizard({ locale, contract, items, claims, previou
       <div className="flex gap-2">
         <button type="button" disabled={!canSave} onClick={confirmSave} className={btn}>
           {ar ? 'تأكيد وحفظ فروق الأسعار على المستخلص' : 'Confirm and save'}</button>
-        <button type="button" className={btnGhost} onClick={() => setOpen(false)}>{t.cancel}</button>
+        <button type="button" className={btnGhost} onClick={closeWizard}>{t.cancel}</button>
       </div>
     </div>
   </div>;
