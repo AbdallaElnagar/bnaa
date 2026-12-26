@@ -732,7 +732,9 @@ export async function setClaimStatus(id: string, status: string, contractId: str
       { orgId, claimId: id, from: before.status, to: s.data });
     await auditLog(supabase, { organizationId: orgId, actorId: user.id,
       action: 'claim.status_changed', targetTable: 'claims', targetId: id,
-      metadata: { from: before.status, to: s.data } });
+      metadata: { from: before.status, to: s.data,
+        ...(before.status === 'approved' && s.data === 'draft'
+          ? { returned_to_draft: true } : {}) } });
     const ar: Record<string,string> = { draft:'مسودة', submitted:'مقدم', approved:'معتمد', paid:'مدفوع', rejected:'مرفوض' };
     await notifyRoles(supabase, orgId,
       ['owner','admin','project_manager','accountant'], {

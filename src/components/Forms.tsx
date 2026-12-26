@@ -399,7 +399,10 @@ export function ClaimStatusSelect({ locale, id, status, contractId }:
   { locale: Locale; id: string; status: string; contractId: string }) {
   const t = dict[locale]; const router = useRouter();
   const [error, setError] = useState('');
-  const next = nextClaimStatuses(status);
+  // approved -> draft goes through the explicit «إرجاع لمسودة» button
+  // (confirmation warning), not the plain status dropdown.
+  const next = nextClaimStatuses(status)
+    .filter(s => !(status === 'approved' && s === 'draft'));
   if (!next.length) return <span className="inline-flex flex-col gap-1">
     <span className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-semibold text-navy">
       {(t as any)[status] ?? status}</span>
@@ -416,6 +419,14 @@ export function ClaimStatusSelect({ locale, id, status, contractId }:
       <option value={status}>{(t as any)[status] ?? status}</option>
       {next.map(s => <option key={s} value={s}>{(t as any)[s] ?? s}</option>)}
     </select>
+    {status === 'approved' && <button type="button" className={btnGhost}
+      onClick={async () => {
+        if (!window.confirm(locale === 'ar'
+          ? 'تحذير: هترجع المستخلص المعتمد لمسودة عشان تقدر تعدل وتحفظ فروق الأسعار. هتحتاج تقدمه وتعتمده من جديد بعد الحفظ. متأكد؟'
+          : 'Warning: return this approved claim to draft so you can edit and save price differences? You will need to resubmit and re-approve it.')) return;
+        const res: any = await setClaimStatus(id, 'draft', contractId);
+        setError(res?.error ?? ''); router.refresh();
+      }}>{locale === 'ar' ? 'إرجاع لمسودة' : 'Return to draft'}</button>}
     {error && <span className="max-w-56 text-xs text-red-700">{error}</span>}
   </span>;
 }

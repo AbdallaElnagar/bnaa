@@ -16,10 +16,11 @@ const STATUSES = ['draft', 'submitted', 'approved', 'paid'] as const;
 // not asserted: whether submission may be skipped is a product choice.)
 const ALLOWED: Array<[string, string]> = [
   ['draft', 'submitted'], ['submitted', 'approved'], ['approved', 'paid'],
+  ['approved', 'draft'], // owner/admin return-to-draft (migration 21)
 ];
 const FORBIDDEN: Array<[string, string]> = [
   ['paid', 'draft'], ['paid', 'submitted'], ['paid', 'approved'],
-  ['approved', 'draft'], ['approved', 'submitted'],
+  ['approved', 'submitted'], ['approved', 'rejected'],
   ['draft', 'paid'], ['submitted', 'paid'],
 ];
 

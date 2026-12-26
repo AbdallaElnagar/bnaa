@@ -24,11 +24,13 @@ export function computeClaimTotals(input: {
 export const CLAIM_STATUSES = ['draft','submitted','approved','paid','rejected'] as const;
 export type ClaimStatus = typeof CLAIM_STATUSES[number];
 // Lifecycle: draft -> submitted -> approved -> paid; submitted -> rejected
-// -> draft (edit and resubmit). Approved/paid are financially frozen.
+// -> draft (edit and resubmit). Owner/admin may return an approved claim
+// to draft (إرجاع لمسودة, confirmation + audit) to edit / save price
+// differences, then resubmit and re-approve. Paid stays frozen.
 export const CLAIM_TRANSITIONS: Record<ClaimStatus, ClaimStatus[]> = {
   draft: ['submitted'],
   submitted: ['approved', 'rejected'],
-  approved: ['paid'],
+  approved: ['paid', 'draft'],
   paid: [],
   rejected: ['draft'],
 };
