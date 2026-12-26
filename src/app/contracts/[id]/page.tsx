@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { Fragment } from 'react';
 import { notFound } from 'next/navigation';
 import Shell from '@/components/Shell';
 import { ContractItemForm, ClaimForm, ClaimStatusSelect,
@@ -38,6 +39,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const pdTotal = (diffs ?? []).reduce((a: bigint, d: any) => a + toCents(d.amount), BigInt(0));
   const nextNumber = (claims?.length ? Math.max(...claims.map((c: any) => c.claim_number)) : 0) + 1;
   const money = (v: any) => `${formatMoney(v, locale)} ${t.egp}`;
+  const sectionOf = (desc: string) => { const m = /^\[(.+?)\]\s*/.exec(desc ?? ''); return m ? m[1] : ''; };
+  const cleanDesc = (desc: string) => (desc ?? '').replace(/^\[.+?\]\s*/, '');
+  const th = 'sticky top-0 z-10 whitespace-nowrap bg-navy px-3 py-2 text-start text-xs font-bold text-white';
+  const td = 'whitespace-nowrap px-3 py-2 text-xs text-muted';
+  const tdNum = td + ' text-start tabular-nums';
   return <Shell locale={locale} orgName={org?.organizations?.name}>
     <Link href="/contracts" className="text-sm text-brand">← {t.backToContracts}</Link>
     <h1 className="mb-2 mt-2 text-2xl font-bold text-navy">{contract.title}</h1>
@@ -60,54 +66,117 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     {!claims?.length
       ? <p className="mb-8 text-sm text-muted">{t.noClaims}</p>
       : <div className="mb-8 space-y-3">{claims.map((cl: any) => {
-        const lines = (claimItems ?? []).filter((ci: any) => ci.claim_id === cl.id);
+        const lines = (claimItems ?? []).filter((ci: any) => ci.claim_id === cl.id)
+          .sort((a: any, b: any) => String(itemName.get(a.contract_item_id)?.item_code ?? '')
+            .localeCompare(String(itemName.get(b.contract_item_id)?.item_code ?? ''), undefined, { numeric: true }));
         const claimDiffs = (diffs ?? []).filter((d: any) => d.claim_id === cl.id);
+        const linesTotal = lines.reduce((a: bigint, ci: any) => a + toCents(ci.amount), BigInt(0));
+        const diffsTotal = claimDiffs.reduce((a: bigint, d: any) => a + toCents(d.amount), BigInt(0));
+        let lastSection = '__none__';
         return (
         <div key={cl.id} className="rounded-2xl bg-surface p-4 shadow-sm">
-          <div className="flex flex-wrap items-center gap-3">
-            <details className="group min-w-48 flex-1">
-              <summary className="cursor-pointer list-none font-bold text-navy [&::-webkit-details-marker]:hidden">
-                <span className="me-2 inline-block transition-transform group-open:rotate-90">◀</span>
+          <details className="group">
+            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 [&::-webkit-details-marker]:hidden">
+              <span className="font-bold text-navy">
+                <span className="me-2 inline-block transition-transform group-open:-rotate-90">◀</span>
                 {t.claimNumber} ({cl.claim_number})
                 <span className="ms-2 text-xs font-normal text-muted">
                   {cl.period_start ?? ''}{cl.period_end ? ` → ${cl.period_end}` : ''}
                 </span>
-                <span className="ms-2 text-xs font-normal text-brand">
+                <span className="ms-2 text-xs font-normal text-brand group-open:hidden">
                   {locale === 'ar' ? 'اضغط لعرض بنود المستخلص' : 'Click to show claim items'}
                 </span>
-              </summary>
-              <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
-                {!lines.length
-                  ? <p className="text-xs text-muted">{locale === 'ar' ? 'لا توجد بنود مفصلة لهذا المستخلص بعد.' : 'No detailed items for this claim yet.'}</p>
-                  : lines.map((ci: any) => { const it = itemName.get(ci.contract_item_id); return (
-                    <div key={ci.id} className="flex flex-wrap justify-between gap-2 text-xs text-muted">
-                      <span className="min-w-48 flex-1 text-navy">{it?.item_code ? `${it.item_code} · ` : ''}{it?.description ?? ''}</span>
-                      <span>{t.qtyCurrent}: {ci.quantity_current} {it?.unit ?? ''}</span>
-                      <span>{t.qtyCumulative}: {ci.quantity_cumulative}</span>
-                      <span>{t.unitPrice}: {money(it?.unit_price ?? ci.unit_price ?? 0)}</span>
-                      <span className="font-bold text-navy">{money(ci.amount)}</span>
-                    </div>); })}
-                {!!claimDiffs.length && <div className="space-y-2 border-t border-slate-100 pt-3">
-                  <div className="text-xs font-bold text-navy">{t.priceDifferences}</div>
-                  {claimDiffs.map((d: any) => (
-                    <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                      <span className="min-w-48 flex-1 text-navy">{d.item_description} · {d.element_name} {d.weight_percent}%</span>
-                      <span>{t.quantity}: {d.quantity} × {t.unitPrice}: {money(d.unit_price)} × {d.weight_percent}% × ({d.current_index} ÷ {d.base_index} − 1)</span>
-                      <span className={`font-bold ${toCents(d.amount) < BigInt(0) ? 'text-red-600' : 'text-emerald-600'}`}>{money(d.amount)}</span>
-                      <ArchiveContractButton locale={locale} table="price_differences" id={d.id} contractId={id} />
-                    </div>))}
+                <span className="ms-2 hidden text-xs font-normal text-brand group-open:inline">
+                  {locale === 'ar' ? 'اضغط لإخفاء بنود المستخلص' : 'Click to hide claim items'}
+                </span>
+              </span>
+              <span className="ms-auto font-bold text-navy">{t.netClaim}: {money(cl.net_amount)}</span>
+            </summary>
+            <div className="mt-3 space-y-4 border-t border-slate-100 pt-3">
+              {!lines.length
+                ? <p className="text-xs text-muted">{locale === 'ar' ? 'لا توجد بنود مفصلة لهذا المستخلص بعد.' : 'No detailed items for this claim yet.'}</p>
+                : <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[820px] border-collapse">
+                    <thead><tr>
+                      <th className={th}>{locale === 'ar' ? 'كود البند' : 'Item code'}</th>
+                      <th className={th}>{t.itemDescription}</th>
+                      <th className={th}>{t.unit}</th>
+                      <th className={th}>{t.qtyCurrent}</th>
+                      <th className={th}>{t.qtyCumulative}</th>
+                      <th className={th}>{t.unitPrice}</th>
+                      <th className={th}>{locale === 'ar' ? 'القيمة' : 'Value'}</th>
+                    </tr></thead>
+                    <tbody>
+                      {lines.map((ci: any) => { const it = itemName.get(ci.contract_item_id);
+                        const sec = sectionOf(it?.description ?? '');
+                        const showSec = sec && sec !== lastSection; lastSection = sec;
+                        return <Fragment key={ci.id}>
+                          {showSec && <tr key={`sec-${ci.id}`} className="bg-slate-100">
+                            <td colSpan={7} className="px-3 py-2 text-xs font-bold text-navy">{sec}</td></tr>}
+                          <tr key={ci.id} className="border-t border-slate-100 odd:bg-slate-50/60">
+                            <td className={td + ' font-bold text-navy'}>{it?.item_code ?? '—'}</td>
+                            <td className="min-w-64 px-3 py-2 text-xs text-navy">{cleanDesc(it?.description ?? '')}</td>
+                            <td className={td}>{it?.unit ?? ''}</td>
+                            <td className={tdNum}>{ci.quantity_current}</td>
+                            <td className={tdNum}>{ci.quantity_cumulative}</td>
+                            <td className={tdNum}>{money(it?.unit_price ?? ci.unit_price ?? 0)}</td>
+                            <td className={tdNum + ' font-bold text-navy'}>{money(ci.amount)}</td>
+                          </tr></Fragment>; })}
+                    </tbody>
+                    <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-navy">
+                      <td colSpan={6} className="px-3 py-2 text-xs">{locale === 'ar' ? 'إجمالي بنود المستخلص' : 'Claim items total'}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-xs tabular-nums">{formatCents(linesTotal, locale)} {t.egp}</td>
+                    </tr></tfoot>
+                  </table>
                 </div>}
-                <div className="grid gap-1 border-t border-slate-100 pt-3 text-sm sm:grid-cols-2">
-                  <span>{t.gross}: <b>{money(cl.gross_amount)}</b></span>
-                  <span>{t.retentionAmount}: <b>-{money(cl.retention_amount)}</b></span>
-                  <span>{t.advanceRecovery}: <b>-{money(cl.advance_recovery)}</b></span>
-                  <span>{t.deductions}: <b>-{money(cl.deductions)}</b></span>
-                  <span>{t.pdTotal}: <b>+{money(cl.price_differences_total)}</b></span>
-                  <span className="text-navy">{t.netClaim}: <b>{money(cl.net_amount)}</b></span>
+              {!!claimDiffs.length && <div>
+                <div className="mb-2 text-sm font-bold text-navy">{t.priceDifferences}</div>
+                <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[900px] border-collapse">
+                    <thead><tr>
+                      <th className={th}>{t.itemDescription}</th>
+                      <th className={th}>{t.element}</th>
+                      <th className={th}>{t.quantity}</th>
+                      <th className={th}>{t.unitPrice}</th>
+                      <th className={th}>{t.weight}</th>
+                      <th className={th}>{t.baseIndex}</th>
+                      <th className={th}>{t.currentIndex}</th>
+                      <th className={th}>{t.pdAmount}</th>
+                      <th className={th}></th>
+                    </tr></thead>
+                    <tbody>
+                      {claimDiffs.map((d: any) => (
+                        <tr key={d.id} className="border-t border-slate-100 odd:bg-slate-50/60">
+                          <td className="min-w-56 px-3 py-2 text-xs text-navy">{d.item_description}</td>
+                          <td className={td}>{d.element_name}</td>
+                          <td className={tdNum}>{d.quantity}</td>
+                          <td className={tdNum}>{money(d.unit_price)}</td>
+                          <td className={tdNum}>{d.weight_percent}%</td>
+                          <td className={tdNum}>{d.base_index}</td>
+                          <td className={tdNum}>{d.current_index}</td>
+                          <td className={tdNum + ` font-bold ${toCents(d.amount) < BigInt(0) ? 'text-red-600' : 'text-emerald-600'}`}>{money(d.amount)}</td>
+                          <td className={td}><ArchiveContractButton locale={locale} table="price_differences" id={d.id} contractId={id} /></td>
+                        </tr>))}
+                    </tbody>
+                    <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-navy">
+                      <td colSpan={7} className="px-3 py-2 text-xs">{t.pdTotal}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-xs tabular-nums">{formatCents(diffsTotal, locale)} {t.egp}</td>
+                      <td></td>
+                    </tr></tfoot>
+                  </table>
                 </div>
+              </div>}
+              <div className="grid gap-1 border-t border-slate-100 pt-3 text-sm sm:grid-cols-2">
+                <span>{t.gross}: <b>{money(cl.gross_amount)}</b></span>
+                <span>{t.retentionAmount}: <b>-{money(cl.retention_amount)}</b></span>
+                <span>{t.advanceRecovery}: <b>-{money(cl.advance_recovery)}</b></span>
+                <span>{t.deductions}: <b>-{money(cl.deductions)}</b></span>
+                <span>{t.pdTotal}: <b>+{money(cl.price_differences_total)}</b></span>
+                <span className="text-navy">{t.netClaim}: <b>{money(cl.net_amount)}</b></span>
               </div>
-            </details>
-            <div className="font-bold text-navy">{t.netClaim}: {money(cl.net_amount)}</div>
+            </div>
+          </details>
+          <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
             <ClaimStatusSelect locale={locale} id={cl.id} status={cl.status} contractId={id} />
             <ArchiveContractButton locale={locale} table="claims" id={cl.id} contractId={id} />
           </div>
