@@ -16,7 +16,7 @@ comment on column public.claims.allow_over_boq is
   'User explicitly confirmed cumulative quantities may exceed BOQ quantities on this claim.';
 
 create or replace function public.guard_claim_item_write()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = public as $func$
 declare
   claim_status text;
   claim_allow_over boolean;
@@ -73,14 +73,9 @@ begin
   new.unit_price := item.unit_price;
   new.quantity_cumulative := prior_qty + new.quantity_current;
   return new;
-end; $$;
+end;
+$func$;
 drop trigger if exists trg_z_claim_item_guard on public.claim_items;
 create trigger trg_z_claim_item_guard
   before insert or update or delete on public.claim_items
   for each row execute function public.guard_claim_item_write();
-
--- Price differences attached to a claim follow the same freeze. Weight is
--- already checked 0 < w <= 100 by migration 04; restate 0-100 explicitly.
-do $$ begin
-  alter table public.price_differences
-    add constraint price_differences_weight_0_100
