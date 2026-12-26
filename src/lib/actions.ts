@@ -775,6 +775,74 @@ export async function savePriceDifference(fd: FormData) {
   return { ok: true };
 }
 
+// Batch save from the فروق أسعار wizard: computed lines (+ optional
+// advance-recovery / 12% deduction lines) linked to one claim. Existing
+// price differences on the claim are replaced only with explicit
+// confirmation; the DB guard freezes approved/paid/submitted claims.
+export async function savePriceDifferenceBatch(payload: {
+  contractId: string; claimId: string; baseMonth: string; replace: boolean;
+  lines: { itemDescription: string; quantity: string; unitPrice: string;
+    elementName: string; weightPercent: string; baseIndex: string;
+    currentIndex: string; accountingMonth: string; notes?: string }[];
+}) {
+  const { supabase, user, orgId } = await orgContext();
+  if (!isUuid(payload.contractId) || !isUuid(payload.claimId)
+    || !Array.isArray(payload.lines) || !payload.lines.length || payload.lines.length > 2000)
+    return { error: 'invalid' };
+  const lineSchema = z.object({
+    itemDescription: z.string().trim().min(2).max(500),
+    quantity: qtyStr.refine(v => Number(v) > 0, 'quantity must be > 0'),
+    unitPrice: moneyStr,
+    elementName: z.string().trim().min(2).max(200),
+    weightPercent: percentStr.refine(v => Number(v) > 0 && Number(v) <= 100, 'weight 0-100'),
+    baseIndex: indexStr.refine(v => Number(v) > 0, 'base index > 0'),
+    currentIndex: indexStr.refine(v => Number(v) > 0, 'current index > 0'),
+    accountingMonth: z.string().trim().max(50),
+    notes: z.string().trim().max(2000).optional(),
+  });
+  const parsed = z.array(lineSchema).safeParse(payload.lines);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'invalid' };
+  const { data: claim } = await supabase.from('claims')
+    .select('id, claim_number, status')
+    .eq('id', payload.claimId).eq('organization_id', orgId)
+    .eq('contract_id', payload.contractId).is('deleted_at', null).maybeSingle();
+  if (!claim) return { error: NOT_FOUND };
+  if (!isClaimEditable(claim.status))
+    return { error: `فروق الأسعار بتتحفظ على مسودة أو مرفوض بس، والمستخلص (${claim.claim_number}) حالته «${claim.status}». ارفضه لمسودة الأول لو محتاج تعديل. (Price differences can only be saved on a draft/rejected claim.)` };
+  const { data: existing } = await supabase.from('price_differences')
+    .select('id').eq('claim_id', payload.claimId).eq('organization_id', orgId)
+    .is('deleted_at', null);
+  if (existing?.length && !payload.replace)
+    return { error: `المستخلص (${claim.claim_number}) عليه ${existing.length} سطر فروق أسعار محفوظ قبل كده. علّم على تأكيد الاستبدال لو عايز تستبدلهم بالحساب الجديد. (This claim already has price differences; confirm replacement.)` };
+  { const e = await checkCreate(supabase, orgId); if (e) return { error: e }; }
+  if (existing?.length) {
+    const { error } = await supabase.from('price_differences')
+      .update({ deleted_at: new Date().toISOString() })
+      .eq('claim_id', payload.claimId).eq('organization_id', orgId).is('deleted_at', null);
+    if (error) return dbErr(error);
+  }
+  const rows = parsed.data.map(l => ({
+    organization_id: orgId, contract_id: payload.contractId, claim_id: payload.claimId,
+    item_description: l.itemDescription, quantity: l.quantity, unit_price: l.unitPrice,
+    element_name: l.elementName, weight_percent: l.weightPercent,
+    base_index: l.baseIndex, current_index: l.currentIndex,
+    base_month: payload.baseMonth || null,
+    accounting_month: l.accountingMonth || null,
+    notes: l.notes || null, created_by: user.id,
+  }));
+  const { error } = await supabase.from('price_differences').insert(rows);
+  if (error) return dbErr(error);
+  await recomputeClaim(supabase, orgId, payload.claimId);
+  await auditLog(supabase, { organizationId: orgId, actorId: user.id,
+    action: 'price_differences.calculated', targetTable: 'claims',
+    targetId: payload.claimId,
+    metadata: { claim_number: claim.claim_number, lines: rows.length,
+      replaced: existing?.length ?? 0 } });
+  revalidatePath(`/contracts/${payload.contractId}`);
+  revalidatePath('/contracts'); revalidatePath('/dashboard'); revalidatePath('/reports');
+  return { ok: true, lines: rows.length };
+}
+
 // --- Procurement & Inventory (Phase 5) ---
 const signedQtyStr = z.string().trim().regex(/^-?\d+(\.\d{1,3})?$/, 'invalid quantity');
 export async function saveSupplier(fd: FormData) {

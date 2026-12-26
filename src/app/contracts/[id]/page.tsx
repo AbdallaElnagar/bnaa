@@ -7,6 +7,7 @@ import { ContractItemForm, ClaimForm, ClaimStatusSelect, ArchiveClaimButton,
 import { isClaimEditable } from '@/lib/claims';
 import { orgData } from '@/lib/data';
 import { ClaimImport } from '@/components/ClaimImport';
+import { PriceDifferenceWizard } from '@/components/PriceDifferenceWizard';
 import { formatCents, formatMoney, toCents } from '@/lib/money';
 import { qtyMilli, milliToString } from '@/lib/decimal';
 import { dict } from '@/lib/i18n';
@@ -256,7 +257,21 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
     <div className="mb-4 flex items-center justify-between">
       <h2 className="text-lg font-bold text-navy">{t.priceDifferences}</h2>
-      <PriceDifferenceForm locale={locale} contractId={id} claims={claims ?? []} />
+      <div className="flex flex-wrap gap-2">
+        <PriceDifferenceWizard locale={locale} contract={contract} items={items ?? []}
+          previous={previous}
+          claims={(claims ?? []).map((cl: any) => ({
+            id: cl.id, claim_number: cl.claim_number, status: cl.status,
+            existingDiffs: (diffs ?? []).filter((d: any) => d.claim_id === cl.id).length,
+            lines: (claimItems ?? []).filter((ci: any) => ci.claim_id === cl.id)
+              .map((ci: any) => { const it = itemName.get(ci.contract_item_id); return {
+                code: it?.item_code ?? '', description: cleanDesc(it?.description ?? ''),
+                quantity: String(ci.quantity_current),
+                unitPrice: String(it?.unit_price ?? ci.unit_price ?? 0) }; })
+              .filter((l: any) => l.code),
+          }))} />
+        <PriceDifferenceForm locale={locale} contractId={id} claims={claims ?? []} />
+      </div>
     </div>
     <p className="mb-4 text-xs text-muted">{t.pdFormula}</p>
     {!activeDiffs.length
