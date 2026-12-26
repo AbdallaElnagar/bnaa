@@ -53,6 +53,67 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     </div>
 
     <div className="mb-4 flex items-center justify-between">
+      <h2 className="text-lg font-bold text-navy">{t.claims}</h2>
+      {!!items?.length && <ClaimForm locale={locale} contract={contract} items={items}
+        previous={previous} nextNumber={nextNumber} />}
+    </div>
+    {!claims?.length
+      ? <p className="mb-8 text-sm text-muted">{t.noClaims}</p>
+      : <div className="mb-8 space-y-3">{claims.map((cl: any) => {
+        const lines = (claimItems ?? []).filter((ci: any) => ci.claim_id === cl.id);
+        const claimDiffs = (diffs ?? []).filter((d: any) => d.claim_id === cl.id);
+        return (
+        <div key={cl.id} className="rounded-2xl bg-surface p-4 shadow-sm">
+          <div className="flex flex-wrap items-center gap-3">
+            <details className="group min-w-48 flex-1">
+              <summary className="cursor-pointer list-none font-bold text-navy [&::-webkit-details-marker]:hidden">
+                <span className="me-2 inline-block transition-transform group-open:rotate-90">◀</span>
+                {t.claimNumber} ({cl.claim_number})
+                <span className="ms-2 text-xs font-normal text-muted">
+                  {cl.period_start ?? ''}{cl.period_end ? ` → ${cl.period_end}` : ''}
+                </span>
+                <span className="ms-2 text-xs font-normal text-brand">
+                  {locale === 'ar' ? 'اضغط لعرض بنود المستخلص' : 'Click to show claim items'}
+                </span>
+              </summary>
+              <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
+                {!lines.length
+                  ? <p className="text-xs text-muted">{locale === 'ar' ? 'لا توجد بنود مفصلة لهذا المستخلص بعد.' : 'No detailed items for this claim yet.'}</p>
+                  : lines.map((ci: any) => { const it = itemName.get(ci.contract_item_id); return (
+                    <div key={ci.id} className="flex flex-wrap justify-between gap-2 text-xs text-muted">
+                      <span className="min-w-48 flex-1 text-navy">{it?.item_code ? `${it.item_code} · ` : ''}{it?.description ?? ''}</span>
+                      <span>{t.qtyCurrent}: {ci.quantity_current} {it?.unit ?? ''}</span>
+                      <span>{t.qtyCumulative}: {ci.quantity_cumulative}</span>
+                      <span>{t.unitPrice}: {money(it?.unit_price ?? ci.unit_price ?? 0)}</span>
+                      <span className="font-bold text-navy">{money(ci.amount)}</span>
+                    </div>); })}
+                {!!claimDiffs.length && <div className="space-y-2 border-t border-slate-100 pt-3">
+                  <div className="text-xs font-bold text-navy">{t.priceDifferences}</div>
+                  {claimDiffs.map((d: any) => (
+                    <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                      <span className="min-w-48 flex-1 text-navy">{d.item_description} · {d.element_name} {d.weight_percent}%</span>
+                      <span>{t.quantity}: {d.quantity} × {t.unitPrice}: {money(d.unit_price)} × {d.weight_percent}% × ({d.current_index} ÷ {d.base_index} − 1)</span>
+                      <span className={`font-bold ${toCents(d.amount) < BigInt(0) ? 'text-red-600' : 'text-emerald-600'}`}>{money(d.amount)}</span>
+                      <ArchiveContractButton locale={locale} table="price_differences" id={d.id} contractId={id} />
+                    </div>))}
+                </div>}
+                <div className="grid gap-1 border-t border-slate-100 pt-3 text-sm sm:grid-cols-2">
+                  <span>{t.gross}: <b>{money(cl.gross_amount)}</b></span>
+                  <span>{t.retentionAmount}: <b>-{money(cl.retention_amount)}</b></span>
+                  <span>{t.advanceRecovery}: <b>-{money(cl.advance_recovery)}</b></span>
+                  <span>{t.deductions}: <b>-{money(cl.deductions)}</b></span>
+                  <span>{t.pdTotal}: <b>+{money(cl.price_differences_total)}</b></span>
+                  <span className="text-navy">{t.netClaim}: <b>{money(cl.net_amount)}</b></span>
+                </div>
+              </div>
+            </details>
+            <div className="font-bold text-navy">{t.netClaim}: {money(cl.net_amount)}</div>
+            <ClaimStatusSelect locale={locale} id={cl.id} status={cl.status} contractId={id} />
+            <ArchiveContractButton locale={locale} table="claims" id={cl.id} contractId={id} />
+          </div>
+        </div>); })}</div>}
+
+    <div className="mb-4 flex items-center justify-between">
       <h2 className="text-lg font-bold text-navy">{t.contractItems}</h2>
       <ContractItemForm locale={locale} contractId={id} />
     </div>
@@ -76,44 +137,6 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             <span>{t.itemsTotal}</span><span>{formatCents(itemsTotal, locale)} {t.egp}</span>
           </div>
         </div>}
-
-    <div className="mb-4 flex items-center justify-between">
-      <h2 className="text-lg font-bold text-navy">{t.claims}</h2>
-      {!!items?.length && <ClaimForm locale={locale} contract={contract} items={items}
-        previous={previous} nextNumber={nextNumber} />}
-    </div>
-    {!claims?.length
-      ? <p className="mb-8 text-sm text-muted">{t.noClaims}</p>
-      : <div className="mb-8 space-y-3">{claims.map((cl: any) => (
-        <div key={cl.id} className="rounded-2xl bg-surface p-4 shadow-sm">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="min-w-48 flex-1 font-bold text-navy">
-              {t.claimNumber} ({cl.claim_number})
-              <span className="ms-2 text-xs font-normal text-muted">
-                {cl.period_start ?? ''}{cl.period_end ? ` → ${cl.period_end}` : ''}
-              </span>
-            </div>
-            <div className="font-bold text-navy">{t.netClaim}: {money(cl.net_amount)}</div>
-            <ClaimStatusSelect locale={locale} id={cl.id} status={cl.status} contractId={id} />
-            <ArchiveContractButton locale={locale} table="claims" id={cl.id} contractId={id} />
-          </div>
-          <div className="mt-2 space-y-1 text-xs text-muted">
-            {(claimItems ?? []).filter((ci: any) => ci.claim_id === cl.id).map((ci: any) => (
-              <div key={ci.id} className="flex justify-between">
-                <span>{itemName.get(ci.contract_item_id)?.description ?? ''}
-                  {` · ${t.qtyCurrent}: ${ci.quantity_current} · ${t.qtyCumulative}: ${ci.quantity_cumulative}`}</span>
-                <span>{money(ci.amount)}</span>
-              </div>))}
-          </div>
-          <div className="mt-3 grid gap-1 border-t border-slate-100 pt-3 text-sm sm:grid-cols-2">
-            <span>{t.gross}: <b>{money(cl.gross_amount)}</b></span>
-            <span>{t.retentionAmount}: <b>-{money(cl.retention_amount)}</b></span>
-            <span>{t.advanceRecovery}: <b>-{money(cl.advance_recovery)}</b></span>
-            <span>{t.deductions}: <b>-{money(cl.deductions)}</b></span>
-            <span>{t.pdTotal}: <b>+{money(cl.price_differences_total)}</b></span>
-            <span className="text-navy">{t.netClaim}: <b>{money(cl.net_amount)}</b></span>
-          </div>
-        </div>))}</div>}
 
     <div className="mb-4 flex items-center justify-between">
       <h2 className="text-lg font-bold text-navy">{t.priceDifferences}</h2>
