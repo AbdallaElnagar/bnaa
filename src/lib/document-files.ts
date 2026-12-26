@@ -44,3 +44,35 @@ export function formatFileSize(bytes: number | null | undefined): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+// RFC 5987 Content-Disposition for downloads. Supabase's signed-URL
+// `download` option percent-encodes non-ASCII names into the header
+// literally, so Arabic files landed in Downloads as "%D9%85%D9%82...".
+// Serving the file through the app lets us send a proper
+// filename*=UTF-8''<encoded> (single-encoded) plus an ASCII fallback,
+// preserving the original Arabic name and extension.
+export function decodeMaybeEncodedFileName(fileName: string): string {
+  let name = fileName.trim();
+  // Undo one or two rounds of percent-encoding if a stored name was
+  // already encoded (e.g. "%D9%85%D9%82%D8%A7...xlsx").
+  for (let i = 0; i < 2 && /%[0-9A-Fa-f]{2}/.test(name); i++) {
+    try {
+      const decoded = decodeURIComponent(name);
+      if (decoded === name) break;
+      name = decoded;
+    } catch { break; }
+  }
+  // Strip path separators / header-breaking characters.
+  return name.replace(/[\\/\r\n"]/g, '-').trim() || 'file';
+}
+
+export function contentDispositionAttachment(fileName: string): string {
+  const name = decodeMaybeEncodedFileName(fileName);
+  const ext = documentExtension(name);
+  const asciiBase = name.replace(/\.[A-Za-z0-9]+$/, '')
+    .replace(/[^\x20-\x7E]+/g, '').replace(/\s+/g, ' ').trim() || 'document';
+  const ascii = ext ? `${asciiBase}.${ext}` : asciiBase;
+  const encoded = encodeURIComponent(name)
+    .replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}

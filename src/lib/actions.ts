@@ -1186,11 +1186,10 @@ export async function getDocumentDownloadUrl(id: string) {
   const doc = await documentRow(supabase, orgId, id);
   if (!doc) return { error: 'document not found' };
   if (doc.storage_path) {
-    const { data, error } = await supabase.storage.from(DOCUMENTS_BUCKET)
-      .createSignedUrl(doc.storage_path, 3600,
-        doc.file_name ? { download: doc.file_name } : undefined);
-    if (error) return dbErr(error);
-    return { ok: true, url: data.signedUrl };
+    // Stream through the app download route: Supabase's signed-URL
+    // download option percent-encodes Arabic names into the header,
+    // leaving "%D9%85..." file names in Downloads.
+    return { ok: true, url: `/api/documents/${doc.id}/download` };
   }
   if (doc.file_url) return { ok: true, url: doc.file_url };
   return { error: 'no file attached' };
