@@ -5,6 +5,7 @@ import Shell from '@/components/Shell';
 import { ContractItemForm, ClaimForm, ClaimStatusSelect,
   PriceDifferenceForm, ArchiveContractButton } from '@/components/Forms';
 import { orgData } from '@/lib/data';
+import { ClaimImport } from '@/components/ClaimImport';
 import { formatCents, formatMoney, toCents } from '@/lib/money';
 import { qtyMilli, milliToString } from '@/lib/decimal';
 import { dict } from '@/lib/i18n';
@@ -60,8 +61,12 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
     <div className="mb-4 flex items-center justify-between">
       <h2 className="text-lg font-bold text-navy">{t.claims}</h2>
-      {!!items?.length && <ClaimForm locale={locale} contract={contract} items={items}
-        previous={previous} nextNumber={nextNumber} />}
+      {!!items?.length && <div className="flex flex-wrap gap-2">
+        <ClaimImport locale={locale} contract={contract} items={items}
+          previous={previous} nextNumber={nextNumber} />
+        <ClaimForm locale={locale} contract={contract} items={items}
+          previous={previous} nextNumber={nextNumber} />
+      </div>}
     </div>
     {!claims?.length
       ? <p className="mb-8 text-sm text-muted">{t.noClaims}</p>
