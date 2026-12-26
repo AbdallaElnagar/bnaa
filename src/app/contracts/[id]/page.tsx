@@ -75,22 +75,28 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         let lastSection = '__none__';
         return (
         <div key={cl.id} className="rounded-2xl bg-surface p-4 shadow-sm">
-          <details className="group">
-            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 [&::-webkit-details-marker]:hidden">
+          <div className="flex flex-wrap items-center gap-3">
               <span className="font-bold text-navy">
-                <span className="me-2 inline-block transition-transform group-open:-rotate-90">◀</span>
                 {t.claimNumber} ({cl.claim_number})
                 <span className="ms-2 text-xs font-normal text-muted">
                   {cl.period_start ?? ''}{cl.period_end ? ` → ${cl.period_end}` : ''}
                 </span>
-                <span className="ms-2 text-xs font-normal text-brand group-open:hidden">
-                  {locale === 'ar' ? 'اضغط لعرض بنود المستخلص' : 'Click to show claim items'}
-                </span>
-                <span className="ms-2 hidden text-xs font-normal text-brand group-open:inline">
-                  {locale === 'ar' ? 'اضغط لإخفاء بنود المستخلص' : 'Click to hide claim items'}
-                </span>
               </span>
               <span className="ms-auto font-bold text-navy">{t.netClaim}: {money(cl.net_amount)}</span>
+            </div>
+          <div className="mt-3 grid gap-1 border-t border-slate-100 pt-3 text-sm sm:grid-cols-2">
+            <span>{t.gross}: <b>{money(cl.gross_amount)}</b></span>
+            <span>{t.retentionAmount}: <b>-{money(cl.retention_amount)}</b></span>
+            <span>{t.advanceRecovery}: <b>-{money(cl.advance_recovery)}</b></span>
+            <span>{t.deductions}: <b>-{money(cl.deductions)}</b></span>
+            <span>{t.pdTotal}: <b>+{money(cl.price_differences_total)}</b></span>
+            <span className="text-navy">{t.netClaim}: <b>{money(cl.net_amount)}</b></span>
+          </div>
+          <details className="group mt-3">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-2 rounded-lg bg-brand/10 px-3 py-1.5 text-xs font-bold text-brand [&::-webkit-details-marker]:hidden">
+              <span className="inline-block transition-transform group-open:-rotate-90">◀</span>
+              <span className="group-open:hidden">{locale === 'ar' ? 'اضغط لعرض بنود المستخلص' : 'Click to show claim items'}</span>
+              <span className="hidden group-open:inline">{locale === 'ar' ? 'اضغط لإخفاء بنود المستخلص' : 'Click to hide claim items'}</span>
             </summary>
             <div className="mt-3 space-y-4 border-t border-slate-100 pt-3">
               {!lines.length
@@ -166,14 +172,6 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                   </table>
                 </div>
               </div>}
-              <div className="grid gap-1 border-t border-slate-100 pt-3 text-sm sm:grid-cols-2">
-                <span>{t.gross}: <b>{money(cl.gross_amount)}</b></span>
-                <span>{t.retentionAmount}: <b>-{money(cl.retention_amount)}</b></span>
-                <span>{t.advanceRecovery}: <b>-{money(cl.advance_recovery)}</b></span>
-                <span>{t.deductions}: <b>-{money(cl.deductions)}</b></span>
-                <span>{t.pdTotal}: <b>+{money(cl.price_differences_total)}</b></span>
-                <span className="text-navy">{t.netClaim}: <b>{money(cl.net_amount)}</b></span>
-              </div>
             </div>
           </details>
           <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
