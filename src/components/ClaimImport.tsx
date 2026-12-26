@@ -5,7 +5,7 @@ import { dict, type Locale } from '@/lib/i18n';
 import { saveClaim } from '@/lib/actions';
 import { formatCents, toCents } from '@/lib/money';
 import { percentBp, percentOfCents } from '@/lib/decimal';
-import { parseCsv, rowsToImport, templateCsv,
+import { parseCsv, rowsToImport, sheetsToImport, templateCsv,
   type ImportItem, type ImportPreview } from '@/lib/claim-import';
 
 const input = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand';
@@ -56,17 +56,17 @@ export function ClaimImport({ locale, contract, items, previous, nextNumber }: {
     if (file.size > MAX_BYTES) { setError(ar ? 'الملف أكبر من 10 ميجا' : 'File over 10 MB'); return; }
     setFileName(file.name); setBusy(true);
     try {
-      let rows: unknown[][];
       if (/\.csv$/i.test(file.name)) {
-        rows = parseCsv(await file.text());
+        setPreview(rowsToImport(parseCsv(await file.text()), items, previous));
       } else if (/\.xlsx$/i.test(file.name)) {
-        const { readSheet } = await import('read-excel-file/universal-single-thread');
-        rows = await readSheet(file) as unknown[][];
+        const readXlsxFile = (await import('read-excel-file/universal-single-thread')).default;
+        const sheets = await readXlsxFile(file);
+        setPreview(sheetsToImport(
+          sheets.map(sh => ({ sheet: sh.sheet, data: sh.data as unknown[][] })), items, previous));
       } else {
         setError(ar ? 'الملف لازم يكون xlsx أو csv' : 'File must be .xlsx or .csv');
         return;
       }
-      setPreview(rowsToImport(rows, items, previous));
     } catch {
       setError(ar ? 'معرفتش أقرأ الملف، اتأكد إنه إكسيل سليم' : 'Could not read the file');
     } finally { setBusy(false); }
@@ -110,8 +110,8 @@ export function ClaimImport({ locale, contract, items, previous, nextNumber }: {
     <div className="w-full max-w-4xl rounded-2xl bg-surface p-5 shadow-xl" onClick={e => e.stopPropagation()}>
       <h3 className="mb-1 text-lg font-bold text-navy">{ar ? 'استيراد مستخلص من إكسيل' : 'Import claim from Excel'}</h3>
       <p className="mb-4 text-xs text-muted">
-        {ar ? 'ارفع ملف xlsx أو csv فيه عمود «كود البند» وعمود «كمية الفترة» (والكمية التراكمية وسعر الوحدة اختياري). البنود اللي كميتها صفر مش هتتستورد، والمستخلص هيتنشأ كمسودة بعد ما تراجع المعاينة وتأكد.'
-          : 'Upload .xlsx/.csv with item code and period quantity columns. Zero rows are skipped; the claim is created as a draft after preview.'}
+        {ar ? 'ارفع ملف المستخلص نفسه xlsx أو csv، وهندور على جدول البنود في أي شيت وأي صف (رقم البند ومقدار الأعمال التي تمت خلال هذه المدة). البنود اللي كميتها صفر مش هتتستورد، والمستخلص هيتنشأ كمسودة بعد ما تراجع المعاينة وتأكد.'
+          : 'Upload the extract .xlsx/.csv itself; the items table is found on any sheet/row. Zero rows are skipped; the claim is created as a draft after preview.'}
       </p>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <input type="file" accept=".xlsx,.csv" onChange={onFile} className="text-sm" />
@@ -141,6 +141,8 @@ export function ClaimImport({ locale, contract, items, previous, nextNumber }: {
         <p className="mb-2 text-sm font-bold text-navy">
           {ar ? `معاينة: ${preview.matched.length} بند هيتستورد`
             : `Preview: ${preview.matched.length} items to import`}
+          {preview.sheetName && <span className="text-muted">{ar ? ` · شيت «${preview.sheetName}»` : ` · sheet ${preview.sheetName}`}</span>}
+          {!!preview.skippedZero && <span className="text-muted">{ar ? ` · ${preview.skippedZero} سطر صفر/قسم اتخطى` : ` · ${preview.skippedZero} zero/section rows skipped`}</span>}
           {preview.unmatched.length > 0 && <span className="text-red-600">
             {ar ? ` · ${preview.unmatched.length} سطر مش هيتستورد` : ` · ${preview.unmatched.length} rows skipped`}</span>}
         </p>

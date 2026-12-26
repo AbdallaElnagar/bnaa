@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCsv, rowsToImport, templateCsv } from '../src/lib/claim-import.ts';
+import { parseCsv, rowsToImport, sheetsToImport, templateCsv } from '../src/lib/claim-import.ts';
 
 const items = [
   { id: 'a', item_code: '1.2', description: 'تكسير', unit: 'م2', quantity: '425', unit_price: '116' },
@@ -32,7 +32,8 @@ test('unknown, duplicate, negative, zero rows are listed not dropped', () => {
   assert.equal(p.unmatched.length, 3);
   const z = rowsToImport([['كود البند', 'كمية الفترة'], ['1.2', '0']], items, {});
   assert.equal(z.matched.length, 0);
-  assert.match(z.rows[0].warnings[0], /صفر/);
+  assert.equal(z.rows.length, 0);
+  assert.equal(z.skippedZero, 1);
 });
 
 test('warnings: price differs, cumulative mismatch, exceeds BOQ', () => {
@@ -59,4 +60,50 @@ test('missing headers and template round-trip', () => {
 test('csv quotes, semicolons and arabic digits', () => {
   const p = rowsToImport(parseCsv('كود البند;كمية الفترة\n"1.2";"٥"'), items, {});
   assert.equal(p.matched[0].qtyCurrent, '5');
+});
+
+// Abdalla's real extract (Sohag claim 10): header at row 42, government
+// column names, section rows, repeated page header, Arabic numerals.
+test('real extract layout: deep header, real column names, sections skipped', () => {
+  const header = ['رقم البند', 'نوع العمل', 'الوحدة', 'الفئة', 'الكمية بالمقايسة',
+    'مقدار العمل السابق تنفيذه', 'مقدار الأعمال التي تمت خلال هذه المدة',
+    'جملة مقدار الأعمال التي تمت إلى الآن', 'جملة قيمة الأعمال التي تمت إلى الآن',
+    'استقطاع أو حجز', 'الباقي بعد الاستقطاع أو الحجز', 'النسبة', 'ملاحظات'];
+  const filler = Array.from({ length: 41 }, (_, i) => [`صف عنوان ${i + 1}`]);
+  const rows = [
+    ...filler,
+    header,
+    ['3.2', 'المتر المسطح طبقة عازلة', 'م2', 215, 50, 19.99, 0, 19.99, 4297.85, 0, 4297.85, '100%', ''],
+    ['4', 'أعمال البياض', '', '', '', '', '', '', '', '', '', '', ''],
+    ['1.2', 'تكسير مباني', 'م2', '١١٦', 425, '20.5', '٥', '25.5', 2958, 0, 2958, '100%', ''],
+    header, // repeated on next printed page
+    ['3.3', 'خرسانة رغوية', 'م3', '10,300', 5, 0, 2, 2, 20600, 0, 20600, '100%', ''],
+    ['', 'الإجمالي', '', '', '', '', '', '', 23558, '', '', '', ''],
+  ];
+  const p = rowsToImport(rows, items, { a: '20.5' });
+  assert.equal(p.headerError, null);
+  assert.equal(p.matched.length, 2);
+  assert.equal(p.unmatched.length, 0);
+  assert.equal(p.matched[0].code, '1.2');
+  assert.equal(p.matched[0].qtyCurrent, '5');
+  assert.equal(p.matched[0].qtyCumulative, '25.5');
+  assert.equal(p.matched[1].item?.id, 'b'); // file 3.3 matches contract 3_3
+  assert.equal(p.grossCents, BigInt(5 * 116 * 100 + 2 * 10300 * 100));
+});
+
+test('header split over two merged rows, and sheet scan picks extract sheet', () => {
+  const rows = [
+    ['مستخلص جاري'],
+    ['رقم', 'نوع العمل', 'الفئة', 'مقدار الأعمال التي تمت', 'جملة مقدار الأعمال'],
+    ['البند', '', '', 'خلال هذه المدة', 'التي تمت إلى الآن'],
+    ['1.2', 'تكسير', 116, 3, 3],
+  ];
+  const p = sheetsToImport([
+    { sheet: 'ملخص', data: [['إجمالي', 123]] },
+    { sheet: 'جاري 9', data: rows },
+  ], items, {});
+  assert.equal(p.headerError, null);
+  assert.equal(p.sheetName, 'جاري 9');
+  assert.equal(p.matched.length, 1);
+  assert.equal(p.matched[0].qtyCurrent, '3');
 });
